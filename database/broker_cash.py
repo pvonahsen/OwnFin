@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import date as _date
 from typing import Optional
 
 
@@ -46,4 +47,41 @@ def upsert_broker_cash(
                updated_at=datetime('now')""",
         (owner, broker, balance, last_import),
     )
+    # Record one history snapshot per (owner, broker, date) — INSERT OR IGNORE prevents duplicates
+    today = str(_date.today())
+    conn.execute(
+        "INSERT OR IGNORE INTO broker_cash_history (owner, broker, balance, date) VALUES (?,?,?,?)",
+        (owner, broker, balance, today),
+    )
     conn.commit()
+
+
+def get_broker_cash_history(
+    conn: sqlite3.Connection,
+    owner: Optional[str] = None,
+    days: int = 365,
+) -> list:
+    """Return daily total cash balance aggregated across all brokers.
+
+    Returns [{date, total_balance}] sorted ascending, limited to the last
+    *days* calendar days.
+    """
+    if owner == "Gemeinsam":
+        rows = conn.execute(
+            """SELECT date, SUM(balance) AS total_balance
+               FROM broker_cash_history
+               WHERE date >= date('now', ?)
+               GROUP BY date
+               ORDER BY date ASC""",
+            (f"-{days} days",),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT date, SUM(balance) AS total_balance
+               FROM broker_cash_history
+               WHERE owner=? AND date >= date('now', ?)
+               GROUP BY date
+               ORDER BY date ASC""",
+            (owner, f"-{days} days"),
+        ).fetchall()
+    return [{"date": r["date"], "total_balance": round(float(r["total_balance"]), 2)} for r in rows]

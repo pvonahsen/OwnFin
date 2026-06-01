@@ -97,6 +97,16 @@ def broker_cash_summary(
     return {"entries": entries, "total": round(total, 2)}
 
 
+@router.get("/broker_cash/history")
+def broker_cash_history(
+    owner: str = Query(...),
+    days: int = Query(365),
+    db: sqlite3.Connection = Depends(database.get_db),
+):
+    """Daily cash balance history [{date, total_balance}] over the last *days* days."""
+    return database.get_broker_cash_history(db, owner=owner, days=days)
+
+
 @router.get("/benchmark")
 def portfolio_benchmark(
     owner: str = Query(...),

@@ -1,12 +1,16 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.5-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.6-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.6-beta — 2026-06-01
+- **Historical cash tracking**: `broker_cash_history` table `(owner, broker, balance, date, UNIQUE(owner,broker,date))`; `upsert_broker_cash` inserts `INSERT OR IGNORE` snapshot per day; `get_broker_cash_history(conn, owner, days)` returns `[{date, total_balance}]`; `GET /api/portfolio/broker_cash/history`.
+- **Test coverage expanded**: 130 tests (was 114) — new tests for sparplan PUT, execute→transaction, checkin isolation, checkin total invariant, configurable KeSt rate, `dividend_reinvested` exclusion, transactions limit, `update-sale-price`, and full broker_cash_history paths.
 
 ### v2.8.5-beta — 2026-06-01
 - **Currency conversion via ISIN fix**: `_try_symbol(symbol, eur_ticker=None)` — new param; `fetch_price` passes original ticker as `eur_ticker` so `.L`/`.HK` currency conversion applies even when price is fetched via ISIN.
@@ -162,7 +166,7 @@ Realized gain = `(price - sale_price) * abs(units)`. KeSt = 27.5% on gains (Aust
 
 Run tests before and after any backend or logic change to catch regressions automatically.
 
-**Backend** (108 tests):
+**Backend** (130 tests):
 ```bash
 pytest tests/ -q
 ```

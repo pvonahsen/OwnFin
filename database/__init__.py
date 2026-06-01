@@ -108,6 +108,7 @@ from .banking import (
 from .broker_cash import (
     get_broker_cash,
     get_broker_cash_total,
+    get_broker_cash_history,
     upsert_broker_cash,
 )
 
