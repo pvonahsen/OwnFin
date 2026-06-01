@@ -1,12 +1,22 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.2-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.4-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.4-beta — 2026-05-29
+- **ISIN price fallback**: `fetch_price(ticker, isin)` tries ticker first, then ISIN directly via yfinance — Yahoo Finance accepts ISINs for most European securities. `market.py` refactored: `_try_symbol()` is the shared inner function.
+- **Sync error tracking**: new `positions.last_sync_error TEXT` column (migration `add_position_sync_error_v1`). Cleared on success, set on failure. `database.update_position_sync_error(conn, pos_id, error)` in `portfolio.py` / `__init__.py`.
+- **Sync error indicator**: Portfolio position list shows ⚠ badge (hover = error text) for positions whose last price fetch failed.
+
+### v2.8.3-beta — 2026-05-29
+- **Monthly income setting**: `monthly_income` field added to `DEFAULT_SETTINGS` (default 0). Input in Settings → Giro & Household.
+- **Absolute budget targets**: when `monthly_income > 0`, Big 4 bucket cards show `€actual / €target` (target = income × pct%). Slider labels preview the € equivalent while dragging.
+- **Budget baseline fix**: `budgetBase = monthlyIncome > 0 ? monthlyIncome : income` — income headline uses configured amount (not transaction income) so early-month display is correct before paycheck arrives. Label switches to "BUDGET"; actual received income shown as faint sub-line.
 
 ### v2.8.2-beta — 2026-05-27
 - **bucketOfDynamic fallback**: now falls back to `bucketOf(cat)` (static map) instead of hardcoding `'guilt'` — correct bucket for any unmatched category name.
