@@ -23,6 +23,18 @@ def last_sync(db: sqlite3.Connection = Depends(database.get_db)):
     return {"last_sync": database.get_last_sync(db), "syncing": scheduler.is_sync_in_progress()}
 
 
+@router.get("/sync-errors")
+def sync_errors(db: sqlite3.Connection = Depends(database.get_db)):
+    """Return all positions that have a pending sync error."""
+    rows = db.execute(
+        "SELECT id, name, ticker, isin, last_sync_error FROM positions"
+        " WHERE is_active=1 AND last_sync_error IS NOT NULL"
+        " ORDER BY name"
+    ).fetchall()
+    positions = [dict(r) for r in rows]
+    return {"count": len(positions), "positions": positions}
+
+
 @router.get("/sync")
 def trigger_sync(background_tasks: BackgroundTasks, db: sqlite3.Connection = Depends(database.get_db)):
     """Manueller Kursabruf aller aktiven Positionen (Hintergrund)."""

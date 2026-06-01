@@ -455,7 +455,8 @@ export default function App() {
   const [d, setD] = useState({
     settings: null, positions: null, checkins: null, sparplans: null,
     dividends: null, portfolioSummary: null, history: [],
-    lastSync: null, syncing: false, baseline: null, performance: null, benchmark: null,
+    lastSync: null, syncing: false, syncErrors: null,
+    baseline: null, performance: null, benchmark: null,
     appVersion: null,
   });
   const [bankingData, setBankingData] = useState({ accounts: [], txns: [], categories: [] });
@@ -473,7 +474,7 @@ export default function App() {
         api.get(`/api/sparplans${q}`),
         api.get(`/api/dividends${q}`),
         api.get(`/api/portfolio/summary${q}`),
-        api.get('/api/prices/last-sync'),
+        api.get('/api/prices/last-sync').catch(() => null),
         api.get(`/api/portfolio/history${q}&days=3650`).catch(() => []),
         api.get(`/api/baselines${q}`).catch(() => null),
         api.get(`/api/portfolio/performance${q}`).catch(() => null),
@@ -488,7 +489,7 @@ export default function App() {
         dividends: Array.isArray(dividends) ? dividends : [],
         portfolioSummary,
         history: Array.isArray(history) ? history : [],
-        lastSync: sync?.last_sync, syncing: sync?.syncing ?? false,
+        lastSync: sync?.last_sync, syncing: sync?.syncing ?? false, syncErrors: null,
         baseline: baseline && Object.keys(baseline).length ? baseline : null,
         performance: (performance?.irr_pct != null || performance?.irr_note) ? performance : null,
         benchmark: (benchmark?.benchmark_irr_pct ?? benchmark?.benchmark_cagr_pct) != null ? benchmark : null,
@@ -519,6 +520,16 @@ export default function App() {
 
   useEffect(() => { setLoading(true); loadAll(); loadBanking(); }, [loadAll, loadBanking]);
 
+  const loadSyncErrors = useCallback(async () => {
+    try {
+      const data = await api.get('/api/prices/sync-errors');
+      setD(prev => ({ ...prev, syncErrors: data }));
+    } catch {}
+  }, []);
+
+  // Load sync errors on mount and after sync completes
+  useEffect(() => { loadSyncErrors(); }, [loadSyncErrors]);
+
   // Poll sync status while syncing
   useEffect(() => {
     if (!d.syncing) return;
@@ -527,12 +538,13 @@ export default function App() {
         const sync = await api.get('/api/prices/last-sync');
         if (!(sync?.syncing)) {
           setD(prev => ({ ...prev, syncing: false, lastSync: sync?.last_sync }));
+          loadSyncErrors();
           clearInterval(t);
         }
       } catch {}
     }, 5000);
     return () => clearInterval(t);
-  }, [d.syncing]);
+  }, [d.syncing, loadSyncErrors]);
 
   const triggerSync = async () => {
     if (d.syncing) return;
@@ -716,6 +728,7 @@ export default function App() {
         lastSync={lastSync}
         onSyncPrices={triggerSync}
         onBackfillPrices={() => api.post('/api/prices/backfill', {}).catch(e => alert(e.message))}
+        syncErrors={d.syncErrors}
       />
 
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>

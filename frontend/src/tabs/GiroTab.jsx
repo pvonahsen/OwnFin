@@ -276,15 +276,26 @@ function GiroHero({ txns, lang, period, onPeriodChange, monthOffset, onMonthOffs
   // Use configured monthly income as the budget baseline when set — actual income
   // transactions arrive at month-end and would show €0 for most of the month.
   const budgetBase = (monthlyIncome || 0) > 0 ? monthlyIncome : income;
-  const remaining = Math.max(0, budgetBase - totalSpend);
+  const budgetDelta = budgetBase - totalSpend; // positive = surplus, negative = overspend
   const order = ['fix', 'invest', 'goals', 'guilt'];
   const canForward = monthOffset > 0;
+  const isCurrentPeriod = monthOffset === 0;
 
   return (
     <section className="tile rise">
       {/* Navigation header */}
       <div className="giro-income">
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {isCurrentPeriod && (
+            <span style={{
+              fontSize: 9.5, fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
+              color: 'var(--accent-ink, var(--accent))', background: 'var(--accent-soft)',
+              border: '1px solid var(--accent)', borderRadius: 6, padding: '1px 5px',
+              lineHeight: 1.4, flexShrink: 0,
+            }}>
+              {lang === 'de' ? 'LAUFEND' : 'IN PROGRESS'}
+            </span>
+          )}
           <div className="row gap-1">
             <button className="icon-btn" style={{ width: 26, height: 26 }}
               onClick={() => onMonthOffsetChange(monthOffset + 1)} aria-label="prev">
@@ -387,6 +398,20 @@ function GiroHero({ txns, lang, period, onPeriodChange, monthOffset, onMonthOffs
           );
         })}
       </div>
+
+      {/* Budget surplus / deficit */}
+      {budgetBase > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+          <span style={{
+            fontSize: 11, fontFamily: 'var(--font-mono)',
+            color: budgetDelta >= 0 ? 'var(--pos)' : 'var(--neg)',
+          }}>
+            {budgetDelta >= 0
+              ? `${lang === 'de' ? 'Übrig' : 'Remaining'}: ${eur(budgetDelta)}`
+              : `${lang === 'de' ? 'Überzogen' : 'Over budget'}: ${eur(Math.abs(budgetDelta))}`}
+          </span>
+        </div>
+      )}
 
       {activeBucket && (
         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2, textAlign: 'center' }}>

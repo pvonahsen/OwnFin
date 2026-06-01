@@ -69,7 +69,7 @@ def get_settings_gemeinsam(conn: sqlite3.Connection, member_ids: Optional[list] 
     all_settings = [get_settings(conn, uid) for uid in member_ids]
     combined = {**all_settings[0]}
     for extra in all_settings[1:]:
-        for field in ["sp0", "sp1", "sp2", "sp3", "goal", "cash",
+        for field in ["sp0", "sp1", "sp2", "sp3", "goal", "cash", "monthly_income",
                       "sc_s0", "sc_s1", "sc_s2", "sc_d0", "sc_d1", "sc_d2"]:
             combined[field] = combined.get(field, 0) + extra.get(field, 0)
     return combined
