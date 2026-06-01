@@ -267,6 +267,7 @@ function GiroSettings({ settings, currentUser, lang, onSaved, isGemeinsam }) {
       target_pct_guilt:  settings.target_pct_guilt  ?? 20,
       shared_account_share: settings.shared_account_share ?? 50,
       monthly_income: settings.monthly_income ?? 0,
+      cash_override: settings.cash_override ?? 0,
     });
   }, [settings]);
 
@@ -295,6 +296,24 @@ function GiroSettings({ settings, currentUser, lang, onSaved, isGemeinsam }) {
           onChange={e => set('monthly_income', parseFloat(e.target.value) || 0)}
           style={{ background: 'var(--bg-sunken)', border: '1px solid var(--line)', borderRadius: 8, padding: '4px 8px', fontSize: 12, color: 'var(--ink)', fontFamily: 'var(--font-mono)', width: 90 }}
         />
+      </div>
+      {/* Cash override — manual cash balance, takes priority over auto-imported broker cash */}
+      <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 13 }}>{de ? 'Kassenbestand (manuell)' : 'Cash balance (manual)'}</span>
+          <input
+            type="number" min={0} step={100}
+            value={s.cash_override}
+            disabled={isGemeinsam}
+            onChange={e => set('cash_override', parseFloat(e.target.value) || 0)}
+            style={{ background: 'var(--bg-sunken)', border: '1px solid var(--line)', borderRadius: 8, padding: '4px 8px', fontSize: 12, color: 'var(--ink)', fontFamily: 'var(--font-mono)', width: 90 }}
+          />
+        </div>
+        {s.cash_override > 0 && (
+          <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 4 }}>
+            {de ? 'Überschreibt den automatisch importierten Kassenwert.' : 'Overrides the auto-imported broker cash value.'}
+          </div>
+        )}
       </div>
       {['fix', 'invest', 'goals', 'guilt'].map(k => (
         <SliderRow
@@ -408,7 +427,7 @@ export default function SettingsSheet({
   chartStyle, onChartStyleToggle,
   auroraIntensity, onAuroraIntensityChange,
   settings, onSettingsSaved,
-  syncing, lastSync, onSyncPrices, onBackfillPrices,
+  syncing, lastSync, onSyncPrices, onBackfillPrices, syncErrors,
   appVersion,
 }) {
   useEffect(() => {
@@ -568,9 +587,23 @@ export default function SettingsSheet({
                 <span>{syncing ? (de ? 'Läuft…' : 'Running…') : (de ? 'Synchronisieren' : 'Sync now')}</span>
               </button>
             </div>
-            <div style={{ padding: '10px 14px', fontSize: 11, color: 'var(--ink-faint)' }}>
+            <div style={{ padding: '10px 14px', fontSize: 11, color: 'var(--ink-faint)', borderBottom: '1px solid var(--line)' }}>
               {de ? 'Automatischer täglicher Sync um 20:00 Uhr.' : 'Automatic daily sync at 20:00.'}
             </div>
+            {syncErrors?.count > 0 && (
+              <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 13, color: 'var(--neg)' }}>
+                    ⚠ {syncErrors.count} {de ? `Position${syncErrors.count > 1 ? 'en' : ''} mit Sync-Fehler` : `position${syncErrors.count > 1 ? 's' : ''} with sync error`}
+                  </span>
+                </div>
+                {syncErrors.positions.map(p => (
+                  <div key={p.id} style={{ fontSize: 11, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)', marginBottom: 3 }}>
+                    {p.name} ({p.ticker || p.isin || '—'})
+                  </div>
+                ))}
+              </div>
+            )}
             <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ fontSize: 13 }}>{de ? 'Historische Kurse' : 'Historical prices'}</div>

@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "scheduler_timezone": "Europe/Vienna",
     "scheduler_sync_time": "20:00",
     "monthly_income": 0,
+    "cash_override": 0,
 }
 
 # Kept so existing imports don't break. Points to neutral defaults.

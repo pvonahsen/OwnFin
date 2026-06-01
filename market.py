@@ -42,8 +42,14 @@ def _to_eur(ticker: str, raw: float) -> float:
     return raw
 
 
-def _try_symbol(symbol: str) -> Optional[float]:
-    """Fetch closing price for a single Yahoo Finance symbol (ticker or ISIN). Returns None on any failure."""
+def _try_symbol(symbol: str, eur_ticker: str = None) -> Optional[float]:
+    """Fetch closing price for a single Yahoo Finance symbol (ticker or ISIN).
+
+    eur_ticker: the ticker to use for currency conversion via _to_eur.
+    Defaults to symbol itself. Pass the original ticker when fetching via ISIN
+    so that LSE (.L) and HK (.HK) conversions still apply.
+    Returns None on any failure.
+    """
     try:
         hist = yf.Ticker(symbol).history(period="5d")
         if hist.empty:
@@ -51,7 +57,7 @@ def _try_symbol(symbol: str) -> Optional[float]:
         price = float(hist["Close"].iloc[-1])
         if price != price:  # NaN
             return None
-        return _to_eur(symbol, price)
+        return _to_eur(eur_ticker or symbol, price)
     except Exception:
         return None
 
@@ -68,7 +74,9 @@ def fetch_price(ticker: str, isin: str = None) -> Optional[float]:
         return price
     if isin:
         logger.info(f"Ticker '{ticker}' lieferte keinen Kurs — versuche ISIN {isin}")
-        price = _try_symbol(isin)
+        # Pass original ticker so _to_eur applies the correct currency conversion
+        # (e.g. GBX→EUR for .L tickers fetched via ISIN)
+        price = _try_symbol(isin, eur_ticker=ticker)
         if price is not None:
             logger.info(f"Kurs via ISIN {isin} gefunden (Ticker '{ticker}' ungültig)")
             return price
@@ -213,6 +221,22 @@ def fetch_benchmark_cagr(since_date: str, ticker: str = "IWDA.AS") -> Optional[f
     return None
 
 
+def _heal_ticker(conn, pos: dict, isin: str) -> None:
+    """When the stored ticker is broken but the ISIN works, look up the correct
+    ticker via OpenFIGI and update the position so future syncs use it directly."""
+    try:
+        from isin_lookup import lookup_ticker
+        new_ticker = lookup_ticker(isin)
+        if new_ticker and new_ticker != pos.get("ticker"):
+            import database
+            database.update_position(conn, pos["id"], {"ticker": new_ticker})
+            logger.info(
+                f"Ticker auto-heal: {pos['name']} {pos.get('ticker')!r} → {new_ticker!r} (ISIN {isin})"
+            )
+    except Exception as e:
+        logger.warning(f"Ticker auto-heal failed for {pos.get('name')}: {e}")
+
+
 def sync_all_positions(conn) -> dict:
     """
     Aktualisiert die prices-Tabelle für alle aktiven Positionen mit Ticker.
@@ -241,6 +265,9 @@ def sync_all_positions(conn) -> dict:
             database.update_position_sync_error(conn, pos["id"], None)
             updated += 1
             logger.info(f"Kurs aktualisiert: {pos['name']} ({ticker}) = {price:.4f}")
+            # Auto-heal: if ticker failed but ISIN succeeded, look up the correct ticker
+            if isin and _try_symbol(ticker) is None:
+                _heal_ticker(conn, pos, isin)
         else:
             err = f"Kein Kurs: {ticker}" + (f" / ISIN {isin}" if isin else "")
             database.update_position_sync_error(conn, pos["id"], err)

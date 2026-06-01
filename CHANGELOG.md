@@ -4,6 +4,21 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.5-beta] — 2026-06-01
+
+### Fixed
+- **Currency conversion via ISIN**: `_try_symbol(isin)` now passes the original ticker to `_to_eur` so LSE (`.L` → GBX÷100×GBP/EUR) and HK (`.HK` → HKD×rate) conversions still apply when price is fetched via ISIN fallback
+- **Gemeinsam monthly income**: `get_settings_gemeinsam()` now sums `monthly_income` across members (was missing from the summed-fields list)
+- **Budget surplus display**: `budgetDelta` replaces the clamped `remaining`; GiroHero now shows "Übrig: €X" (green) or "Überzogen: €X" (red) below the stacked bar
+
+### Added
+- **Ticker auto-heal**: when the stored ticker fails but ISIN lookup succeeds during price sync, `_heal_ticker()` queries OpenFIGI and updates `positions.ticker` so the next sync uses the correct ticker directly
+- **Cash balance manual override**: new `cash_override` setting (default 0); when set, takes priority over auto-imported broker cash; exposed in Settings → Giro & Household
+- **Sync error summary in Settings**: Price data section shows a ⚠ count + position list when the last sync left any errors; reloads automatically after each sync
+- **In-progress badge**: GiroHero shows a coloured "LAUFEND / IN PROGRESS" chip on the current month/year period
+
+---
+
 ## [2.8.4-beta] — 2026-05-29
 
 ### Added

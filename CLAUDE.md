@@ -1,12 +1,21 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.2-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.5-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.5-beta — 2026-06-01
+- **Currency conversion via ISIN fix**: `_try_symbol(symbol, eur_ticker=None)` — new param; `fetch_price` passes original ticker as `eur_ticker` so `.L`/`.HK` currency conversion applies even when price is fetched via ISIN.
+- **Ticker auto-heal**: `_heal_ticker(conn, pos, isin)` in `market.py` — when ISIN fallback succeeds and stored ticker is broken, queries OpenFIGI and updates `positions.ticker`. Called during `sync_all_positions`.
+- **Gemeinsam monthly_income**: added `"monthly_income"` to the summed-fields list in `get_settings_gemeinsam()` (`database/planning.py`).
+- **Budget surplus/deficit**: `remaining` → `budgetDelta = budgetBase - totalSpend` (unclamped); GiroHero shows "Übrig/Remaining: €X" (green) or "Überzogen/Over budget: €X" (red) below the stacked bar.
+- **Cash override**: new `cash_override` setting (default 0) in `DEFAULT_SETTINGS`. Priority in `routers/portfolio.py`: `cash_override > 0` → broker_cash → `settings.cash`. UI: Settings → Giro & Household → "Cash balance (manual)".
+- **Sync error summary**: new `GET /api/prices/sync-errors` returns `{count, positions}`. App.jsx fetches it on load and after each sync. SettingsSheet Price data section shows count + list when errors > 0.
+- **In-progress badge**: GiroHero shows "LAUFEND / IN PROGRESS" chip when `monthOffset === 0` (current period).
 
 ### v2.8.2-beta — 2026-05-27
 - **bucketOfDynamic fallback**: now falls back to `bucketOf(cat)` (static map) instead of hardcoding `'guilt'` — correct bucket for any unmatched category name.

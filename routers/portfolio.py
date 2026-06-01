@@ -26,10 +26,13 @@ def _summary_for_owner(owner: str, db: sqlite3.Connection) -> dict:
     total_value = calculations.portfolio_value(non_cash, latest_prices)
 
     broker_cash_total = database.get_broker_cash_total(db, owner)
-    cash_value = round(
-        broker_cash_total if broker_cash_total is not None else settings.get("cash", 0),
-        2,
-    )
+    cash_override = settings.get("cash_override", 0) or 0
+    if cash_override > 0:
+        cash_value = round(cash_override, 2)
+    elif broker_cash_total is not None:
+        cash_value = round(broker_cash_total, 2)
+    else:
+        cash_value = round(settings.get("cash", 0), 2)
 
     total_invested = sum(p["units"] * p["avg_buy_price"] for p in non_cash)
     total_gain = total_value - total_invested
