@@ -102,3 +102,21 @@ def test_auto_checkin_excludes_cash_positions(client, db_conn):
     r = client.post("/api/checkins/auto?owner=Paul")
     body = r.json()
     assert body["invested"] == pytest.approx(0.0)
+
+
+# ── Owner isolation ───────────────────────────────────────────────────────────
+
+def test_owner_isolation(client):
+    client.post("/api/checkins?owner=Paul", json=CHECKIN)
+
+    lena_data = client.get("/api/checkins?owner=Lena").json()
+    assert not any(c["date"] == "2026-05-01" for c in lena_data)
+
+
+# ── total = invested + cash ───────────────────────────────────────────────────
+
+def test_total_equals_invested_plus_cash(client):
+    client.post("/api/checkins?owner=Paul", json=CHECKIN)
+
+    row = client.get("/api/checkins/2026-05-01?owner=Paul").json()
+    assert row["total"] == pytest.approx(row["invested"] + row["cash"])

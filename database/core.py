@@ -206,6 +206,21 @@ def _migrate_add_sale_price(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _migrate_add_broker_cash_history(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS broker_cash_history (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner      TEXT NOT NULL,
+            broker     TEXT NOT NULL,
+            balance    REAL NOT NULL,
+            date       TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(owner, broker, date)
+        )
+    """)
+    conn.commit()
+
+
 def _migrate_add_broker_cash_table(conn: sqlite3.Connection) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS broker_cash (
@@ -657,8 +672,9 @@ def init_db() -> None:
     _run_once(conn, "create_users_v1",             _migrate_create_users_table)
     _run_once(conn, "create_phases_v1",            _migrate_create_phases_table)
     _run_once(conn, "add_scheduler_tax_fields_v1", _migrate_add_scheduler_tax_fields)
-    _run_once(conn, "seed_default_categories_v1", _migrate_seed_default_categories)
-    _run_once(conn, "add_position_sync_error_v1", _migrate_add_position_sync_error)
+    _run_once(conn, "seed_default_categories_v1",    _migrate_seed_default_categories)
+    _run_once(conn, "add_position_sync_error_v1",    _migrate_add_position_sync_error)
+    _run_once(conn, "add_broker_cash_history_v1",    _migrate_add_broker_cash_history)
 
     # Startup recalculation — not a migration, always runs
     _recalc_all_positions(conn)

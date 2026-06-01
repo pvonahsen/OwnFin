@@ -146,3 +146,38 @@ def test_delete_removes_from_active_list(client, db_conn):
 def test_delete_nonexistent_returns_404(client):
     r = client.delete("/api/sparplans/999999")
     assert r.status_code == 404
+
+
+# ── Edit ──────────────────────────────────────────────────────────────────────
+
+def test_edit_monthly_amount(client, db_conn):
+    pos_id = _paul_etf_id(db_conn)
+    sp_id = _create(client, pos_id, monthly=200.0).json()["id"]
+
+    r = client.put(f"/api/sparplans/{sp_id}", json={"monthly_amount": 350.0})
+    assert r.status_code == 200
+
+    data = client.get("/api/sparplans?owner=Paul").json()
+    sp = next(s for s in data["sparplans"] if s["id"] == sp_id)
+    assert sp["monthly_amount"] == pytest.approx(350.0)
+    assert data["monthly_total"] == pytest.approx(350.0)
+
+
+def test_edit_nonexistent_returns_404(client):
+    r = client.put("/api/sparplans/999999", json={"monthly_amount": 100.0})
+    assert r.status_code == 404
+
+
+# ── Execute creates transaction ───────────────────────────────────────────────
+
+def test_execute_writes_buy_transaction(client, db_conn):
+    pos_id = _paul_etf_id(db_conn)
+    sp_id = _create(client, pos_id, monthly=100.0).json()["id"]
+
+    client.post(f"/api/sparplans/{sp_id}/execute?owner=Paul", json={
+        "date": "2026-06-01",
+        "price": 25.0,
+    })
+
+    txns = client.get(f"/api/transactions?owner=Paul&position_id={pos_id}").json()
+    assert any(t["type"] == "buy" and t["date"] == "2026-06-01" for t in txns)

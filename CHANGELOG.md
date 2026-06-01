@@ -4,6 +4,14 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.6-beta] — 2026-06-01
+
+### Added
+- **Historical cash tracking**: new `broker_cash_history` table records one snapshot per `(owner, broker, date)` whenever `upsert_broker_cash` is called; `GET /api/portfolio/broker_cash/history?owner=X&days=N` returns `[{date, total_balance}]` aggregated across all brokers
+- **Expanded test suite**: 16 new tests (130 total) covering sparplan edit, sparplan execute → transaction, checkin owner isolation, checkin total invariant, realized gains configurable KeSt rate, `dividend_reinvested` exclusion, transactions limit, `update-sale-price` endpoint, and all broker_cash_history paths
+
+---
+
 ## [2.8.5-beta] — 2026-06-01
 
 ### Fixed

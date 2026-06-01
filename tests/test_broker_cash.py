@@ -124,3 +124,83 @@ def test_summary_cash_value_uses_broker_cash(client, db_conn):
 
     data = client.get("/api/portfolio/summary?owner=Paul").json()
     assert data["cash_value"] == pytest.approx(3333.0)
+
+
+# ── Historical cash tracking ──────────────────────────────────────────────────
+
+def test_history_empty(client):
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
+def test_history_records_on_upsert(client, db_conn):
+    """upsert_broker_cash should write a history row for today."""
+    import database
+    conn = db_conn
+    database.upsert_broker_cash(conn, "Paul", "TradeRepublic", 1000.0)
+
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul")
+    data = r.json()
+    assert len(data) == 1
+    assert data[0]["total_balance"] == pytest.approx(1000.0)
+
+
+def test_history_no_duplicate_on_same_day(client, db_conn):
+    """Calling upsert twice on the same day produces only one history row per broker."""
+    import database
+    database.upsert_broker_cash(db_conn, "Paul", "TradeRepublic", 1000.0)
+    database.upsert_broker_cash(db_conn, "Paul", "TradeRepublic", 1200.0)
+
+    rows = db_conn.execute(
+        "SELECT COUNT(*) AS n FROM broker_cash_history WHERE owner='Paul' AND broker='TradeRepublic'"
+    ).fetchone()["n"]
+    assert rows == 1
+
+    # The current balance reflects the latest upsert, but history keeps the first snapshot
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul")
+    assert len(r.json()) == 1
+
+
+def test_history_aggregates_multiple_brokers_per_date(client, db_conn):
+    """History endpoint sums all brokers for a given owner on the same date."""
+    import database
+    database.upsert_broker_cash(db_conn, "Paul", "TradeRepublic", 1000.0)
+    database.upsert_broker_cash(db_conn, "Paul", "Flatex", 500.0)
+
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul")
+    data = r.json()
+    assert len(data) == 1
+    assert data[0]["total_balance"] == pytest.approx(1500.0)
+
+
+def test_history_owner_isolation(client, db_conn):
+    """Lena's cash history must not appear in Paul's history response."""
+    import database
+    database.upsert_broker_cash(db_conn, "Lena", "TradeRepublic", 9000.0)
+
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul")
+    assert r.json() == []
+
+
+def test_history_gemeinsam_includes_all_owners(client, db_conn):
+    import database
+    database.upsert_broker_cash(db_conn, "Paul", "TradeRepublic", 1000.0)
+    database.upsert_broker_cash(db_conn, "Lena", "Flatex", 600.0)
+
+    r = client.get("/api/portfolio/broker_cash/history?owner=Gemeinsam")
+    data = r.json()
+    assert len(data) == 1
+    assert data[0]["total_balance"] == pytest.approx(1600.0)
+
+
+def test_history_api_endpoint_returns_list(client, db_conn):
+    import database
+    database.upsert_broker_cash(db_conn, "Paul", "TradeRepublic", 2000.0)
+
+    r = client.get("/api/portfolio/broker_cash/history?owner=Paul&days=30")
+    assert r.status_code == 200
+    data = r.json()
+    assert isinstance(data, list)
+    assert data[0]["date"] is not None
+    assert data[0]["total_balance"] == pytest.approx(2000.0)
