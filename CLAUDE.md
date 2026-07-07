@@ -1,12 +1,16 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.7-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.9-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.9-beta — 2026-07-07 — Security: pin dependency versions (issue #34)
+- `requirements.txt` now pins every top-level dependency to an exact version (`==`), not floors/ranges — a Docker rebuild no longer silently picks up newer releases. Previously only `apscheduler` had any version constraint at all.
+- `enablebanking_sdk==0.1.6` and `fints==5.0.0` pinned specifically because bank credentials (app private key, FinTS PIN) pass through them — see the new "Dependency pinning" section below for the bump/re-audit convention.
 
 ### v2.8.7-beta — 2026-07-07 — Phase 0: Automated Bank Sync
 - **New `bank_sync/` package**: `enable_banking.py` (PSD2 aggregator client, wraps `enablebanking_sdk`), `fints_client.py` (direct FinTS/HBCI client, wraps `fints`), `sync_runner.py` (`run_connection_sync`, `run_all_active_connections` — provider-agnostic orchestration).
@@ -119,6 +123,12 @@ Do **not** use `environment.PORT` — HA Supervisor ignores the `environment` fi
 | `main` PRs | `X.Y.Z` (clean semver, MINOR for features, PATCH for fixes) | `2.9.0`, `2.9.1` |
 
 The `-beta` suffix signals a dev release; HA compares versions numerically on the base part so `2.8.2-beta > 2.8.1`. When a feature stream lands on main, the clean version (`2.9.0`) supersedes any `2.8.x-beta` dev builds.
+
+### Dependency pinning
+
+`requirements.txt` pins exact versions (`==`) for every top-level dependency, not just floors/ranges — a Docker rebuild must never silently pick up a newer release. This matters most for `enablebanking_sdk` and `fints`: real bank credentials (an app private key, a FinTS PIN) pass through these libraries, so an unreviewed upstream release is a real supply-chain risk, not just a compatibility one.
+
+**Convention**: bump a dependency only in its own dedicated PR, never bundled with feature work, so the version change is visible in review. For `enablebanking_sdk` and `fints` specifically, re-audit the new release before bumping (check: does the private key/PIN ever leave local signing/the caller-supplied `base_url`? any eval/exec/obfuscation? new network destinations?) and note the audit outcome in the PR description. `enablebanking_sdk==0.1.6` was manually audited on 2026-07-07: the app key is only used for local JWT signing via `pyjwt`, all HTTP calls go to the caller-supplied `base_url` only (pinned to `https://api.enablebanking.com` in `bank_sync/enable_banking.py`).
 
 ## Architecture
 

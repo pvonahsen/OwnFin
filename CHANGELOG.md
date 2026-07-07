@@ -4,6 +4,13 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.9-beta] — 2026-07-07
+
+### Security
+- **Pinned all dependency versions** (closes #34): `requirements.txt` now uses exact `==` pins for every package instead of floors/ranges, so a Docker image rebuild can no longer silently install a newer, unreviewed release. `enablebanking_sdk==0.1.6` and `fints==5.0.0` are called out specifically since bank credentials pass through them — see CLAUDE.md → "Dependency pinning" for the bump/re-audit convention going forward.
+
+---
+
 ## [2.8.7-beta] — 2026-07-07
 
 ### Added
