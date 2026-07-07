@@ -1,12 +1,24 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.6-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.7-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.7-beta — 2026-07-07 — Phase 0: Automated Bank Sync
+- **New `bank_sync/` package**: `enable_banking.py` (PSD2 aggregator client, wraps `enablebanking_sdk`), `fints_client.py` (direct FinTS/HBCI client, wraps `fints`), `sync_runner.py` (`run_connection_sync`, `run_all_active_connections` — provider-agnostic orchestration).
+- **New `bank_sync_connections` table**: tracks linked external accounts (owner, provider, institution_id, account_id_external, linked local `account_id`, status, last_synced_at, last_error). No credentials stored — Enable Banking uses an app private key (env var), FinTS uses a per-connection PIN (env var or per-request, never persisted). See "Automated Bank Sync" section below for full details.
+- **New `bank_sync_pending_auth` table**: short-lived, correlates a PSD2 consent redirect's `state` back to the owner/institution that started it (the bank's redirect only echoes `code`+`state`, nothing else).
+- **Shared ingestion pipeline**: `database.banking.ingest_bank_transaction_row()` extracted from the CSV import loop — now used by both CSV import and automated sync, so dedup (`imported_hash`) and auto-categorization (`bank_cat_rules`) behave identically regardless of source.
+- **New router** `routers/bank_sync.py` at `/api/banking/sync/*`: `status`, `institutions`, `connect` (start PSD2 consent), `callback` (complete consent, redirects browser to `/?bank_sync=success|error`), `connect-fints`, `connections`, `{id}/run` (manual trigger), `DELETE {id}`.
+- **New scheduler job** `daily_bank_sync` (scheduler.py) at sync_time+2min, between price sync and auto-checkin. Per-connection failures don't block others.
+- **Frontend**: new `BankSyncSettings.jsx` component ("Connected accounts" group in SettingsSheet) — bank picker, connect/sync/remove per connection. `ImportGiroSheet` links to it ("Prefer automatic sync? Connect an account →").
+- **Tests**: 160 backend (was 130) — new `tests/test_bank_sync.py` (30 tests): ingestion pipeline, provider mapping (Enable Banking + FinTS field mapping, verified against the actual installed SDK/library source), sync runner (dedup across runs, per-connection failure isolation), full router coverage including the pending-auth PSD2 flow.
+- **Dependencies added**: `enablebanking_sdk`, `fints` in `requirements.txt`.
+- **`.gitignore` hardened**: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `.env.*` (except `.env.example`), `secrets/` — this feature introduces the first real secret material (private keys, PINs) the repo has to guard against.
 
 ### v2.8.6-beta — 2026-06-01
 - **Historical cash tracking**: `broker_cash_history` table `(owner, broker, balance, date, UNIQUE(owner,broker,date))`; `upsert_broker_cash` inserts `INSERT OR IGNORE` snapshot per day; `get_broker_cash_history(conn, owner, days)` returns `[{date, total_balance}]`; `GET /api/portfolio/broker_cash/history`.
@@ -159,28 +171,47 @@ Realized gain = `(price - sale_price) * abs(units)`. KeSt = 27.5% on gains (Aust
 
 ```
 20:00 Europe/Vienna — daily_price_sync  (_sync_job)
+20:02 Europe/Vienna — daily_bank_sync   (_bank_sync_job, runs before checkin so fresh transactions are included)
 20:05 Europe/Vienna — daily_auto_checkin (_auto_checkin_job, skips if today's auto-checkin already exists)
 ```
+
+## Automated Bank Sync
+
+CSV import (`POST /api/banking/import`) always works with zero setup and remains the default. Automated sync is fully opt-in — nothing is configured out of the box, and the app functions identically without it.
+
+**Why two providers, not one**: OwnFin can't talk to a bank's PSD2 API directly without becoming a licensed AISP itself — far beyond a personal project. Two different paths solve this for different bank types:
+
+- **Enable Banking** (`bank_sync/enable_banking.py`) — a licensed PSD2 aggregator, used for neobanks like Tomorrow (built on Solarisbank) that don't expose their own FinTS interface. `enablebanking_sdk` wraps the JWT-signed REST API (RS256, app private key + app ID). Offers a genuinely free "Restricted Production" mode for accounts you link yourself — no paid tier needed for personal use. **Setup**: sign up at the Enable Banking Control Panel, register an application, download its private key (`<app_id>.pem`), then set in `.env` (see `.env.example`): `ENABLEBANKING_APP_ID`, `ENABLEBANKING_PRIVATE_KEY_PATH`, `ENABLEBANKING_REDIRECT_URL` (must point at `<your host>/api/banking/sync/callback`). Note: as of mid-2026, GoCardless Bank Account Data (the historically common free choice) stopped accepting new signups and Salt Edge dropped its free tier — Enable Banking is the current community-recommended alternative (Firefly III ships an integration against it too).
+- **FinTS/HBCI** (`bank_sync/fints_client.py`) — genuinely self-hosted, zero third party, direct connection to the bank's own FinTS server. Works for traditional banks with a FinTS interface (DKB, Comdirect, most German/Austrian banks) — **not** Tomorrow. Wraps `python-fints`. **Setup**: register OwnFin as a FinTS client with Deutsche Kreditwirtschaft (one-time PDF form, ~2 week turnaround, no recurring cost) to get a product ID, then set `FINTS_PRODUCT_ID`. A PIN is required per bank login; for unattended scheduled sync set `FINTS_PIN_<connection_id>` in the environment — omit it and the connection just requires a manual sync (PIN passed transiently in the request body, never persisted).
+
+**PSD2 consent isn't permanent**: the bank-login consent flow must be renewed periodically (~90 days is typical). A connection's `status` flips to `expired`/`error` when this happens; the UI surfaces it under Settings → Connected accounts.
+
+**PSD2 redirect flow gotcha** (already handled, but worth understanding if touching this code): the bank's redirect after login only echoes back `code` and `state` query params — nothing else. `POST /connect` therefore persists `{state → owner, institution_name}` in `bank_sync_pending_auth` *before* redirecting, and `GET /callback` looks it up by `state` rather than trusting query params from the frontend. Don't "simplify" this by passing `owner`/`institution_name` as callback query params — a real bank redirect won't preserve them.
+
+**Ingestion is shared with CSV import**: both paths call `database.ingest_bank_transaction_row()`, so dedup (`imported_hash`) and auto-categorization rules apply identically no matter how a transaction arrived.
+
+**Never commit credentials**: `.env`, `*.pem`, `*.key` are git-ignored. FinTS PINs are never written to the database — only to environment variables (per-connection, via `FINTS_PIN_<id>`) or passed transiently in a manual-sync request body.
 
 ## Testing
 
 Run tests before and after any backend or logic change to catch regressions automatically.
 
-**Backend** (130 tests):
+**Backend** (160 tests):
 ```bash
 pytest tests/ -q
 ```
 - `tests/test_calculations.py` — 20 pure-math unit tests (projection, IRR, phase model)
 - `tests/test_routers_portfolio.py` — 9 integration tests for `/api/portfolio/summary` and `/api/positions`
 - `tests/test_banking.py` — 31 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply
-- `tests/test_realized_gains.py` — 11 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping
-- `tests/test_sparplans.py` — 10 tests: response envelope shape, execute unit calculation, 404 guards
-- `tests/test_checkins.py` — 8 tests: upsert behavior, auto-checkin cash exclusion, Gemeinsam block
+- `tests/test_bank_sync.py` — 30 tests: shared ingestion pipeline, Enable Banking/FinTS field mapping, sync runner (dedup, per-connection failure isolation), full `/api/banking/sync/*` router incl. PSD2 pending-auth flow — all provider calls mocked, no live credentials needed
+- `tests/test_realized_gains.py` — 13 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping, configurable rate
+- `tests/test_sparplans.py` — 13 tests: response envelope shape, execute unit calculation, edit, 404 guards
+- `tests/test_checkins.py` — 10 tests: upsert behavior, auto-checkin cash exclusion, Gemeinsam block, owner isolation
 - `tests/test_transactions.py` — 9 tests: Gemeinsam guard, sell units sign enforcement, owner isolation, CSV import, broker cash
 - `tests/test_settings.py` — 15 tests: GET shape, POST round-trip, Gemeinsam combined rates, shared date field sync
-- `tests/test_broker_cash.py` — 8 tests: empty state, single entry, Gemeinsam aggregation, summary cash_value
+- `tests/test_broker_cash.py` — 15 tests: empty state, single entry, Gemeinsam aggregation, summary cash_value, historical cash tracking
 
-**Frontend** (66 tests):
+**Frontend** (74 tests):
 ```bash
 cd frontend && npm test
 ```
@@ -188,20 +219,22 @@ cd frontend && npm test
 - `utils.test.js` — formatting helpers
 - `constants.test.js` — constants
 
-**Test infrastructure**: Each test gets a fresh SQLite DB via `tmp_path`. FastAPI's `get_db` dependency is overridden; scheduler and `init_db` are patched to no-ops.
+**Test infrastructure**: Each test gets a fresh SQLite DB via `tmp_path`. FastAPI's `get_db` dependency is overridden; scheduler and `init_db` are patched to no-ops. Bank sync provider clients (`EnableBankingClient`, `FinTSClient`) are mocked via `unittest.mock.patch` at their import site (`routers.bank_sync.*` for router tests, `bank_sync.sync_runner.*` for runner tests) — no live external calls in CI.
 
-**Coverage gaps** (no tests yet): sparplans router, realized gains router, checkin router, UI behavior.
+**Coverage gaps** (no tests yet): UI behavior (component-level frontend tests).
 
 ## File Map
 
 | File | Purpose |
 |---|---|
-| `database/` | DB package: `core.py` (migrations, init_db), `portfolio.py`, `planning.py`, `banking.py`, `broker_cash.py` |
+| `database/` | DB package: `core.py` (migrations, init_db), `portfolio.py`, `planning.py`, `banking.py`, `broker_cash.py`, `bank_sync.py` (connections + pending-auth CRUD) |
+| `bank_sync/` | Automated bank sync: `enable_banking.py`, `fints_client.py`, `sync_runner.py` (provider-agnostic orchestration) |
 | `isin_lookup.py` | ISIN → Yahoo Finance ticker via OpenFIGI API |
 | `calculations.py` | portfolio_value, IRR, projection |
-| `scheduler.py` | APScheduler jobs |
+| `scheduler.py` | APScheduler jobs (price sync, bank sync, auto-checkin) |
 | `routers/portfolio.py` | Summary, history, performance, benchmark, monthly-review |
 | `routers/banking.py` | Accounts, transactions, categories, budgets, rules, import |
+| `routers/bank_sync.py` | `/api/banking/sync/*` — automated sync connect/callback/run/list/delete |
 | `routers/transactions.py` | Portfolio transactions CRUD |
 | `routers/realized_gains.py` | Realized G/V, KeSt calculation |
 | `routers/sparplans.py` | Sparplan CRUD |
@@ -210,5 +243,6 @@ cd frontend && npm test
 | `frontend/src/tabs/PortfolioTab.jsx` | Portfolio views, realized gains, transaction form |
 | `frontend/src/tabs/ProjektionTab.jsx` | Scenario chart, sparplan management, check-in history |
 | `frontend/src/tabs/GiroTab.jsx` | Banking, rule editor, transaction feed |
+| `frontend/src/components/BankSyncSettings.jsx` | "Connected accounts" panel — bank picker, connect/sync/remove |
 | `frontend/src/calculations.js` | `calcProjMonthly`, `calcProj`, `moOffset`, helpers |
 | `frontend/src/components/charts/SvgLineChart.jsx` | SVG line chart, supports `{x,y}` data points |

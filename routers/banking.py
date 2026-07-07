@@ -481,22 +481,7 @@ async def import_transactions(
     imported, skipped = 0, 0
     skip_details = []
     for r in rows:
-        auto_cat = database.apply_cat_rule_to_tx(rules, r) if rules else None
-        tx_data = {
-            "account_id": acct_map[r["account_subtype"]],
-            "date": r["date"],
-            "amount": r["amount"],
-            "description": r["description"],
-            "counterparty": r["counterparty"],
-            "counterparty_iban": r["counterparty_iban"],
-            "booking_type": r["booking_type"],
-            "original_category": r["original_category"],
-            "custom_category": auto_cat,
-            "is_transfer": r["is_transfer"],
-            "split_ratio": r["split_ratio"],
-            "imported_hash": r["imported_hash"],
-        }
-        result = database.upsert_bank_transaction(db, tx_data)
+        result = database.ingest_bank_transaction_row(db, rules, acct_map[r["account_subtype"]], r)
         if result is None:
             skipped += 1
             skip_details.append(f"{r['date']} / {r['amount_raw']}: Bereits vorhanden")

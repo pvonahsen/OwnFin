@@ -59,6 +59,24 @@ def _sync_job() -> None:
         conn.close()
 
 
+def _bank_sync_job() -> None:
+    """Täglicher automatischer Bank-Sync für alle aktiven Connections (Enable
+    Banking / FinTS). Läuft nach dem Kursabruf. Einzelne fehlgeschlagene
+    Connections blockieren die anderen nicht (siehe run_all_active_connections)."""
+    import bank_sync
+    conn = database.get_conn()
+    try:
+        result = bank_sync.run_all_active_connections(conn)
+        logger.info(
+            f"Bank-Sync abgeschlossen: {result['imported']} importiert, "
+            f"{result['skipped']} übersprungen, {result['errors']} Fehler"
+        )
+    except Exception as e:
+        logger.error(f"Fehler im täglichen Bank-Sync: {e}")
+    finally:
+        conn.close()
+
+
 def _auto_checkin_job() -> None:
     """Automatischer Check-in um 20:05 (nach Kursabruf)."""
     today = str(date.today())
@@ -121,6 +139,15 @@ def start_scheduler() -> None:
         replace_existing=True,
     )
     _scheduler.add_job(
+        _bank_sync_job,
+        trigger="cron",
+        hour=sync_h,
+        minute=sync_m + 2,
+        timezone=tz,
+        id="daily_bank_sync",
+        replace_existing=True,
+    )
+    _scheduler.add_job(
         _auto_checkin_job,
         trigger="cron",
         hour=sync_h,
@@ -130,7 +157,7 @@ def start_scheduler() -> None:
         replace_existing=True,
     )
     _scheduler.start()
-    logger.info(f"Scheduler gestartet ({sync_time} + 5min, {tz})")
+    logger.info(f"Scheduler gestartet ({sync_time} + 2/5min, {tz})")
 
     if _should_sync_on_start():
         logger.info("Letzter Sync > 24h her — starte initialen Kursabruf als Background-Thread...")

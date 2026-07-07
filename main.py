@@ -23,6 +23,7 @@ from routers import (
     baselines as baselines_router,
     transactions as transactions_router,
     banking as banking_router,
+    bank_sync as bank_sync_router,
     realized_gains as realized_gains_router,
     auth as auth_router,
     users as users_router,
@@ -96,6 +97,7 @@ app.include_router(imports_router.router)
 app.include_router(baselines_router.router)
 app.include_router(transactions_router.router)
 app.include_router(banking_router.router)
+app.include_router(bank_sync_router.router)
 app.include_router(realized_gains_router.router)
 app.include_router(auth_router.router)
 app.include_router(users_router.router)

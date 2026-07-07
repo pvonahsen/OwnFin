@@ -131,6 +131,30 @@ def upsert_bank_transaction(conn, data):
     return cur.lastrowid
 
 
+def ingest_bank_transaction_row(conn, rules, account_id, row: dict) -> Optional[int]:
+    """Apply auto-categorization rules and insert a transaction row — shared by
+    CSV import and automated bank sync so both paths dedup/categorize identically.
+    `row` must have: date, amount, description, counterparty, counterparty_iban,
+    booking_type, original_category, is_transfer, split_ratio, imported_hash.
+    Returns the new transaction id, or None if it was already imported (dedup hit)."""
+    auto_cat = apply_cat_rule_to_tx(rules, row) if rules else None
+    tx_data = {
+        "account_id": account_id,
+        "date": row["date"],
+        "amount": row["amount"],
+        "description": row.get("description"),
+        "counterparty": row.get("counterparty"),
+        "counterparty_iban": row.get("counterparty_iban"),
+        "booking_type": row.get("booking_type"),
+        "original_category": row.get("original_category"),
+        "custom_category": auto_cat,
+        "is_transfer": row.get("is_transfer", 0),
+        "split_ratio": row.get("split_ratio", 1.0),
+        "imported_hash": row.get("imported_hash"),
+    }
+    return upsert_bank_transaction(conn, tx_data)
+
+
 def update_bank_transaction(conn, tx_id, data):
     allowed = {"custom_category", "split_ratio", "notes", "is_transfer"}
     fields = {k: v for k, v in data.items() if k in allowed}

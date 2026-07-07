@@ -43,7 +43,7 @@ function CategoryIcon({ name, size = 15, color = 'currentColor' }) {
 }
 
 // ── Giro CSV import sheet ─────────────────────────────────────────────────────
-function ImportGiroSheet({ open, onClose, currentUser, lang, onImported }) {
+function ImportGiroSheet({ open, onClose, currentUser, lang, onImported, onSettingsOpen }) {
   const [files, setFiles] = useState([]);
   const [bank, setBank] = useState('tomorrow');
   const [loading, setLoading] = useState(false);
@@ -106,6 +106,17 @@ function ImportGiroSheet({ open, onClose, currentUser, lang, onImported }) {
               ? (de ? 'Export über Tomorrow App → Profil → Konto → Exportieren.' : 'Export via Tomorrow App → Profile → Account → Export.')
               : (de ? 'CSV-Kontoauszug importieren.' : 'Import CSV account statement.')}
           </p>
+          {onSettingsOpen && (
+            <p style={{ fontSize: 12, color: 'var(--ink-faint)', marginTop: -6, marginBottom: 12 }}>
+              {de ? 'Lieber automatisch synchronisieren? ' : 'Prefer automatic sync? '}
+              <button
+                onClick={() => { onClose(); onSettingsOpen(); }}
+                style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: 12, cursor: 'pointer', font: 'inherit', padding: 0 }}
+              >
+                {de ? 'Konto verbinden →' : 'Connect an account →'}
+              </button>
+            </p>
+          )}
           <input
             type="file"
             accept=".csv"
@@ -1238,6 +1249,7 @@ export default function GiroTab({
   onRefresh,
   currentUser,
   settings,
+  onSettingsOpen,
 }) {
   const [period, setPeriod] = useState('month');
   const [monthOffset, setMonthOffset] = useState(0);
@@ -1344,6 +1356,7 @@ export default function GiroTab({
         currentUser={currentUser}
         lang={lang}
         onImported={() => { onBankingRefresh?.(); setImportOpen(false); }}
+        onSettingsOpen={onSettingsOpen}
       />
       <GiroSettingsModal
         open={giroSettingsOpen}
