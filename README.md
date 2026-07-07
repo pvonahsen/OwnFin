@@ -32,6 +32,7 @@ A self-hosted personal finance dashboard with portfolio tracking, savings projec
 
 ### Banking (Giro)
 - Bank transaction import (Tomorrow Bank CSV)
+- **Automated bank sync** (optional): scheduled daily import via Enable Banking (PSD2, e.g. Tomorrow) or FinTS/HBCI (e.g. DKB, Comdirect) — no manual CSV export needed once connected. See [Automated bank sync](#automated-bank-sync-optional) below.
 - Auto-categorization with keyword rules (contains / exact / startswith)
 - 4-bucket spending analysis: Fixed · Invest · Goals · Discretionary
 - Monthly cashflow chart, budget templates, category breakdown
@@ -84,9 +85,20 @@ Frontend dev server runs on `:5173` and proxies API calls to `:8001`.
 
 ```bash
 # Tests
-pytest tests/ -q          # 112 backend tests
+pytest tests/ -q          # 160 backend tests
 cd frontend && npm test   # 74 frontend tests
 ```
+
+---
+
+## Automated bank sync (optional)
+
+CSV import always works with no setup. Automated sync is opt-in and requires your own credentials — nothing is pre-configured or shared:
+
+- **Enable Banking** (Tomorrow, most EU banks): sign up at the [Enable Banking Control Panel](https://enablebanking.com/), register an application, download its private key, and set `ENABLEBANKING_APP_ID`, `ENABLEBANKING_PRIVATE_KEY_PATH`, `ENABLEBANKING_REDIRECT_URL` (see `.env.example`). Free for accounts you link yourself.
+- **FinTS/HBCI** (DKB, Comdirect, most traditional German/Austrian banks): genuinely self-hosted, no third party involved. Requires a one-time product ID registration with Deutsche Kreditwirtschaft; set `FINTS_PRODUCT_ID`.
+
+Full setup walkthrough and design rationale: see `CLAUDE.md` → "Automated Bank Sync". Once configured, connect an account from **Settings → Connected accounts**.
 
 ---
 
@@ -112,6 +124,7 @@ Savings phases are configured per user — each has a name, duration in months, 
 - **Database:** SQLite at `/data/dashboard.db` (WAL mode, stays on your server)
 - **Price data:** Yahoo Finance via `yfinance` (ticker lookups only)
 - **ISIN lookup:** OpenFIGI API (on new position creation, to find the Yahoo ticker)
+- **Automated bank sync (opt-in only):** if configured, Enable Banking (a licensed PSD2 intermediary) sees transaction data for accounts you explicitly link; FinTS/HBCI talks directly to your bank with no third party at all. Neither is enabled by default — CSV import has no external dependency. Credentials (private keys, PINs) are read from environment variables only, never committed to the repo or stored in the database.
 - No analytics, no telemetry, no accounts
 
 ---

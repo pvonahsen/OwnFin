@@ -624,6 +624,7 @@ export default function App() {
     settings, positions, portfolioSummary, history,
     sparplans, checkins, dividends, baseline, performance, benchmark,
     syncing, lastSync, privacyMode,
+    onSettingsOpen: () => setSettingsOpen(true),
   };
 
   // The set of users shown in the switcher: base user + all aggregate users

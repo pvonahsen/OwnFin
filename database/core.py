@@ -206,6 +206,46 @@ def _migrate_add_sale_price(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _migrate_add_bank_sync_connections(conn: sqlite3.Connection) -> None:
+    """Automated bank sync (Phase 0): tracks linked external accounts (Enable
+    Banking or FinTS) so a scheduled job can pull transactions without manual
+    CSV export/import. No credentials are stored here — Enable Banking uses a
+    server-side app private key (env var), FinTS uses a per-connection PIN
+    (env var), never persisted in the database."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS bank_sync_connections (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner                 TEXT NOT NULL,
+            provider              TEXT NOT NULL,           -- 'enablebanking' | 'fints'
+            institution_id        TEXT NOT NULL,            -- EB: aspsp name; FinTS: bank BLZ
+            account_id_external   TEXT NOT NULL,             -- EB: account uid; FinTS: IBAN/account number
+            account_id            INTEGER REFERENCES bank_accounts(id),
+            session_id            TEXT,                     -- EB session/consent reference (unused for FinTS)
+            fints_login           TEXT,                      -- FinTS only: online-banking login name
+            fints_endpoint        TEXT,                      -- FinTS only: bank's FinTS server URL
+            consent_expires_at    TEXT,
+            last_synced_at        TEXT,
+            status                TEXT NOT NULL DEFAULT 'active',  -- active | expired | error
+            last_error            TEXT,
+            created_at            TEXT DEFAULT (datetime('now')),
+            updated_at            TEXT DEFAULT (datetime('now')),
+            UNIQUE(owner, provider, account_id_external)
+        );
+
+        -- Short-lived: correlates a PSD2 consent redirect back to the owner/
+        -- institution that started it, since the bank's redirect only echoes
+        -- back `code` and `state`, nothing else. Rows are deleted once the
+        -- callback consumes them.
+        CREATE TABLE IF NOT EXISTS bank_sync_pending_auth (
+            state            TEXT PRIMARY KEY,
+            owner            TEXT NOT NULL,
+            institution_name TEXT NOT NULL,
+            created_at       TEXT DEFAULT (datetime('now'))
+        );
+    """)
+    conn.commit()
+
+
 def _migrate_add_broker_cash_history(conn: sqlite3.Connection) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS broker_cash_history (
@@ -675,6 +715,7 @@ def init_db() -> None:
     _run_once(conn, "seed_default_categories_v1",    _migrate_seed_default_categories)
     _run_once(conn, "add_position_sync_error_v1",    _migrate_add_position_sync_error)
     _run_once(conn, "add_broker_cash_history_v1",    _migrate_add_broker_cash_history)
+    _run_once(conn, "add_bank_sync_connections_v1",  _migrate_add_bank_sync_connections)
 
     # Startup recalculation — not a migration, always runs
     _recalc_all_positions(conn)

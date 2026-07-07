@@ -4,6 +4,19 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.7-beta] — 2026-07-07
+
+### Added
+- **Automated bank sync (Phase 0)**: scheduled daily transaction import, no manual CSV export needed once connected — fully opt-in, CSV import remains the zero-setup default
+  - **Enable Banking** integration for Tomorrow (and most EU banks): PSD2-licensed aggregator, free for accounts you link yourself. Settings → Connected accounts → pick your bank → authorize via your bank's own login
+  - **FinTS/HBCI** integration for traditional banks (DKB, Comdirect): genuinely self-hosted, zero third party — talks directly to your bank's FinTS server. Requires a one-time Deutsche Kreditwirtschaft product ID registration
+  - New `GET/POST /api/banking/sync/*` endpoints; new `daily_bank_sync` scheduler job
+  - Both providers' credentials are read from environment variables only — never stored in the database or committed to the repo (`.gitignore` hardened accordingly: `*.pem`, `*.key`, `.env.*`, `secrets/`)
+- **Shared ingestion pipeline**: `database.banking.ingest_bank_transaction_row()` — CSV import and automated sync now dedup and auto-categorize identically, regardless of source
+- **Expanded test suite**: 30 new tests (160 total) covering the ingestion pipeline, both provider adapters' transaction mapping, the sync runner, and the full sync router including the PSD2 consent redirect flow — all provider calls mocked
+
+---
+
 ## [2.8.6-beta] — 2026-06-01
 
 ### Added

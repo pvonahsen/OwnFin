@@ -89,6 +89,7 @@ from .banking import (
     create_bank_account,
     get_bank_transactions,
     upsert_bank_transaction,
+    ingest_bank_transaction_row,
     update_bank_transaction,
     delete_bank_transaction,
     get_bank_categories,
@@ -110,6 +111,16 @@ from .broker_cash import (
     get_broker_cash_total,
     get_broker_cash_history,
     upsert_broker_cash,
+)
+
+from .bank_sync import (
+    get_bank_sync_connections,
+    get_bank_sync_connection,
+    create_bank_sync_connection,
+    update_bank_sync_connection,
+    delete_bank_sync_connection,
+    create_pending_auth,
+    pop_pending_auth,
 )
 
 from .phases import (

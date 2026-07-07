@@ -8,6 +8,15 @@ data/
 csv imports/
 design_extract/
 
+# Bank sync credentials — Enable Banking private keys, FinTS product IDs, tokens
+*.pem
+*.key
+*.p12
+*.pfx
+.env.*
+!.env.example
+secrets/
+
 # Python
 __pycache__/
 *.py[cod]

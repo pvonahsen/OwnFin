@@ -7,3 +7,5 @@ openpyxl
 python-multipart
 pytest
 httpx
+enablebanking_sdk
+fints
