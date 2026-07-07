@@ -33,9 +33,11 @@ A self-hosted personal finance dashboard with portfolio tracking, savings projec
 ### Banking (Giro)
 - Bank transaction import (Tomorrow Bank CSV)
 - **Automated bank sync** (optional): scheduled daily import via Enable Banking (PSD2, e.g. Tomorrow) or FinTS/HBCI (e.g. DKB, Comdirect) — no manual CSV export needed once connected. See [Automated bank sync](#automated-bank-sync-optional) below.
+- **Recurring-expense detection**: suggest-and-confirm — the app clusters transactions by counterparty, amount, and interval to spot subscriptions and regular bills, you confirm or dismiss each candidate, confirmed ones auto-attach future occurrences
 - Auto-categorization with keyword rules (contains / exact / startswith)
 - 4-bucket spending analysis: Fixed · Invest · Goals · Discretionary
-- Monthly cashflow chart, budget templates, category breakdown
+- Monthly cashflow chart, budget vs. actual, category breakdown donut
+- For the shared "Gemeinsam" view: budgets/cashflow/breakdown can optionally include both members' individual spending alongside the joint account (the transaction feed itself always stays joint-account-only)
 - Own accounts manager: add your IBANs so imports auto-detect internal transfers
 
 ### Multi-user
@@ -85,7 +87,7 @@ Frontend dev server runs on `:5173` and proxies API calls to `:8001`.
 
 ```bash
 # Tests
-pytest tests/ -q          # 160 backend tests
+pytest tests/ -q          # 189 backend tests
 cd frontend && npm test   # 74 frontend tests
 ```
 

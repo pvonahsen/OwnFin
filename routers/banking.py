@@ -3,12 +3,14 @@ import hashlib
 import io
 import logging
 from datetime import date
+from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, UploadFile, File, HTTPException
 from pydantic import BaseModel
 import sqlite3
 
 import database
+import recurring
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/banking", tags=["banking"])
@@ -91,6 +93,12 @@ class CatRuleUpsert(BaseModel):
     match_type: str = "contains"
     category: str
     priority: int = 0
+
+
+class RecurringPatch(BaseModel):
+    label: Optional[str] = None
+    category: Optional[str] = None
+    status: Optional[str] = None
 
 
 # ── Own Accounts (own IBANs for transfer detection) ───────────────────────────
@@ -273,6 +281,71 @@ def apply_rules(
     return {"updated": updated}
 
 
+# ── Recurring expenses (suggest-and-confirm detection) ─────────────────────────
+
+@router.post("/recurring/detect")
+def detect_recurring(
+    owner: str = Query(...),
+    db: sqlite3.Connection = Depends(database.get_db),
+):
+    """Run detection over the owner's transaction history and upsert
+    candidates as suggestions. Never auto-confirms — a previously confirmed
+    or dismissed series keeps its status; only occurrence data refreshes."""
+    txs = database.get_bank_transactions(db, owner=owner, include_transfers=False, limit=0)
+    candidates = recurring.detect_recurring_series(txs)
+
+    created, refreshed = 0, 0
+    for candidate in candidates:
+        existing = db.execute(
+            "SELECT id FROM bank_recurring_series WHERE owner=? AND counterparty_key=? AND category IS ?",
+            (owner, candidate["counterparty_key"], candidate.get("category")),
+        ).fetchone()
+        series_id = database.upsert_recurring_series(db, owner, candidate)
+        database.set_recurring_series_members(db, series_id, candidate["tx_ids"])
+        if existing:
+            refreshed += 1
+        else:
+            created += 1
+    return {"ok": True, "suggested": created, "refreshed": refreshed, "total_candidates": len(candidates)}
+
+
+@router.get("/recurring")
+def list_recurring(
+    owner: str = Query(...),
+    status: Optional[str] = Query(None),
+    db: sqlite3.Connection = Depends(database.get_db),
+):
+    return database.get_recurring_series(db, owner=owner, status=status)
+
+
+@router.patch("/recurring/{series_id}")
+def patch_recurring(
+    series_id: int,
+    body: RecurringPatch,
+    db: sqlite3.Connection = Depends(database.get_db),
+):
+    series = database.get_recurring_series_by_id(db, series_id)
+    if not series:
+        raise HTTPException(404, "Recurring series nicht gefunden")
+    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    if data.get("status") not in (None, "suggested", "confirmed", "dismissed"):
+        raise HTTPException(400, "Ungültiger Status")
+    database.update_recurring_series(db, series_id, data)
+    return {"ok": True}
+
+
+@router.delete("/recurring/{series_id}")
+def remove_recurring(
+    series_id: int,
+    db: sqlite3.Connection = Depends(database.get_db),
+):
+    series = database.get_recurring_series_by_id(db, series_id)
+    if not series:
+        raise HTTPException(404, "Recurring series nicht gefunden")
+    database.delete_recurring_series(db, series_id)
+    return {"ok": True}
+
+
 # ── Budgets ───────────────────────────────────────────────────────────────────
 
 @router.get("/budgets/templates")
@@ -287,6 +360,7 @@ def get_budget_templates(
 def get_budgets(
     month: str = Query(...),
     owner: str = Query(...),
+    include_individual: bool = Query(False),
     db: sqlite3.Connection = Depends(database.get_db),
 ):
     # get_bank_budgets now merges month-specific + templates
@@ -300,7 +374,8 @@ def get_budgets(
     to_date = f"{month}-{last_day:02d}"
 
     txs = database.get_bank_transactions(
-        db, owner=owner, from_date=from_date, to_date=to_date, include_transfers=False
+        db, owner=owner, from_date=from_date, to_date=to_date,
+        include_transfers=False, include_individual=include_individual,
     )
     spent_map: dict = {}
     for tx in txs:
@@ -336,9 +411,10 @@ def set_budget(
 def cashflow(
     owner: str = Query(...),
     months: int = Query(12),
+    include_individual: bool = Query(False),
     db: sqlite3.Connection = Depends(database.get_db),
 ):
-    return database.get_bank_cashflow(db, owner=owner, months=months)
+    return database.get_bank_cashflow(db, owner=owner, months=months, include_individual=include_individual)
 
 
 # ── Category Breakdown ────────────────────────────────────────────────────────
@@ -347,6 +423,7 @@ def cashflow(
 def category_breakdown(
     owner: str = Query(...),
     month: str = Query(...),
+    include_individual: bool = Query(False),
     db: sqlite3.Connection = Depends(database.get_db),
 ):
     import calendar
@@ -358,6 +435,7 @@ def category_breakdown(
         from_date=f"{month}-01",
         to_date=f"{month}-{last_day:02d}",
         include_transfers=False,
+        include_individual=include_individual,
     )
     cats: dict = {}
     for tx in txs:

@@ -3,6 +3,10 @@ import Spinner from '../components/Spinner.jsx';
 import { eur, eur2, fmtDateLong } from '../utils.js';
 import { BUCKETS, bucketOfDynamic } from '../constants.js';
 import { api } from '../api.js';
+import BudgetsPanel from '../components/BudgetsPanel.jsx';
+import CashflowChart from '../components/CashflowChart.jsx';
+import CategoryBreakdown from '../components/CategoryBreakdown.jsx';
+import RecurringCard from '../components/RecurringCard.jsx';
 
 // ── Category SVG icons (Feather Icons style, 24×24) ───────────────────────────
 const _IC = {
@@ -258,7 +262,7 @@ function bucketsForRange(txns, fromDate, toDate, categories = []) {
 }
 
 // ── Giro hero (income + 4 buckets) ───────────────────────────────────────────
-function GiroHero({ txns, lang, period, onPeriodChange, monthOffset, onMonthOffsetChange, categories, activeBucket, onBucketClick, targets, monthlyIncome, onSettingsOpen, showShared, onToggleShared, bucketColors }) {
+function GiroHero({ txns, lang, period, onPeriodChange, monthOffset, onMonthOffsetChange, categories, activeBucket, onBucketClick, targets, monthlyIncome, onSettingsOpen, showShared, onToggleShared, bucketColors, isGemeinsam, includeIndividual, onToggleIncludeIndividual }) {
   const today = new Date();
   let from, to, label;
   if (period === 'month') {
@@ -341,6 +345,23 @@ function GiroHero({ txns, lang, period, onPeriodChange, monthOffset, onMonthOffs
                 }}
               >
                 {lang === 'de' ? 'Gemeinsam' : 'Shared'}
+              </button>
+            )}
+            {isGemeinsam && onToggleIncludeIndividual && (
+              <button
+                onClick={onToggleIncludeIndividual}
+                title={lang === 'de'
+                  ? 'Budgets/Cashflow/Regelmäßige Ausgaben um Paul + Lena einzeln erweitern (Transaktionsliste bleibt nur gemeinsames Konto)'
+                  : 'Include individual accounts in Budgets/Cashflow/Recurring totals (transaction list stays joint-account-only)'}
+                style={{
+                  fontSize: 10.5, padding: '3px 8px', borderRadius: 8,
+                  background: includeIndividual ? 'var(--accent-soft)' : 'var(--bg-sunken)',
+                  color: includeIndividual ? 'var(--accent-ink)' : 'var(--ink-muted)',
+                  border: `1px solid ${includeIndividual ? 'var(--accent)' : 'var(--line)'}`,
+                  cursor: 'pointer', font: 'inherit',
+                }}
+              >
+                {lang === 'de' ? '+ Einzelkonten' : '+ Individual accounts'}
               </button>
             )}
             {onSettingsOpen && (
@@ -1257,6 +1278,7 @@ export default function GiroTab({
   const [activeBucket, setActiveBucket] = useState(null);
   const [giroSettingsOpen, setGiroSettingsOpen] = useState(false);
   const [showShared, setShowShared] = useState(false);
+  const [includeIndividual, setIncludeIndividual] = useState(false);
 
   const share = (settings?.shared_account_share ?? 50) / 100;
   const targets = {
@@ -1315,6 +1337,7 @@ export default function GiroTab({
   const handleBucketClick = key => setActiveBucket(prev => prev === key ? null : key);
 
   const hasSharedAccounts = (bankingAccounts || []).some(a => a.owner === 'Gemeinsam');
+  const selectedMonth = fromDate.toISOString().slice(0, 7);
 
   if (!bankingTxns) return <Spinner />;
 
@@ -1336,8 +1359,15 @@ export default function GiroTab({
         showShared={showShared}
         onToggleShared={hasSharedAccounts && !isGemeinsamUser ? () => setShowShared(v => !v) : null}
         bucketColors={bucketColors}
+        isGemeinsam={isGemeinsamUser}
+        includeIndividual={includeIndividual}
+        onToggleIncludeIndividual={() => setIncludeIndividual(v => !v)}
       />
       <BucketTrend txns={txns} lang={lang} period={period} categories={categories} bucketColors={bucketColors} selectedOffset={monthOffset} onSelectedOffsetChange={setMonthOffset} />
+      <BudgetsPanel currentUser={currentUser} lang={lang} month={selectedMonth} includeIndividual={isGemeinsamUser && includeIndividual} />
+      <CashflowChart currentUser={currentUser} lang={lang} includeIndividual={isGemeinsamUser && includeIndividual} />
+      <CategoryBreakdown currentUser={currentUser} lang={lang} month={selectedMonth} categories={categories} includeIndividual={isGemeinsamUser && includeIndividual} />
+      <RecurringCard currentUser={currentUser} lang={lang} />
       <AccountStrip accounts={accounts} lang={lang} />
       <TransactionFeed
         txns={txns}

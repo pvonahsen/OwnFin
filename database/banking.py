@@ -55,6 +55,32 @@ def create_bank_account(conn, data):
 
 # -- Bank Transactions --------------------------------------------------------
 
+def _resolve_gemeinsam_members(conn: sqlite3.Connection) -> list:
+    """Individual owners that make up the 'Gemeinsam' aggregate, via
+    users.member_ids (same lookup pattern as database.planning.get_settings_gemeinsam)."""
+    try:
+        row = conn.execute("SELECT member_ids FROM users WHERE id='Gemeinsam'").fetchone()
+        if row and row["member_ids"]:
+            return row["member_ids"].split(",")
+    except Exception:
+        pass
+    return []
+
+
+def _owner_condition(conn: sqlite3.Connection, owner: str, include_individual: bool) -> tuple:
+    """Build the (sql_fragment, params) for filtering by owner. For
+    owner='Gemeinsam': defaults to the literal joint account only, matching
+    the account it was actually imported/synced into; include_individual=True
+    additionally sums in each member's individual accounts."""
+    if owner != "Gemeinsam":
+        return "a.owner=?", [owner]
+    if not include_individual:
+        return "a.owner='Gemeinsam'", []
+    owners = ["Gemeinsam"] + _resolve_gemeinsam_members(conn)
+    placeholders = ",".join("?" * len(owners))
+    return f"a.owner IN ({placeholders})", owners
+
+
 def get_bank_transactions(
     conn,
     account_id=None,
@@ -64,6 +90,7 @@ def get_bank_transactions(
     category=None,
     search=None,
     include_transfers=True,
+    include_individual=False,
     limit=500,
     offset=0,
 ):
@@ -72,11 +99,9 @@ def get_bank_transactions(
         conditions.append("t.account_id=?")
         params.append(account_id)
     if owner and owner != "all":
-        if owner == "Gemeinsam":
-            conditions.append("a.owner='Gemeinsam'")
-        else:
-            conditions.append("a.owner=?")
-            params.append(owner)
+        cond, owner_params = _owner_condition(conn, owner, include_individual)
+        conditions.append(cond)
+        params += owner_params
     if from_date:
         conditions.append("t.date>=?")
         params.append(from_date)
@@ -313,15 +338,16 @@ def apply_cat_rules_to_all(conn, overwrite=False) -> int:
 
 # -- Cashflow -----------------------------------------------------------------
 
-def get_bank_cashflow(conn, owner=None, months=12):
+def get_bank_cashflow(conn, owner=None, months=12, include_individual=False):
     from datetime import date, timedelta
     start = str((date.today().replace(day=1) - timedelta(days=months * 30)).replace(day=1))
 
     owner_filter = ""
     params = [start]
-    if owner and owner != "Gemeinsam":
-        owner_filter = "AND a.owner=?"
-        params.append(owner)
+    if owner and owner != "all":
+        cond, owner_params = _owner_condition(conn, owner, include_individual)
+        owner_filter = f"AND {cond}"
+        params += owner_params
 
     rows = conn.execute(
         f"""SELECT strftime('%Y-%m', t.date) AS month,
@@ -335,3 +361,83 @@ def get_bank_cashflow(conn, owner=None, months=12):
         params,
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+# -- Recurring series (Phase 1: suggest-and-confirm regular-expense detection) -
+
+def get_recurring_series(conn: sqlite3.Connection, owner: str, status: Optional[str] = None) -> list:
+    conditions, params = ["owner=?"], [owner]
+    if status:
+        conditions.append("status=?")
+        params.append(status)
+    where = " AND ".join(conditions)
+    rows = conn.execute(
+        f"SELECT * FROM bank_recurring_series WHERE {where} ORDER BY confidence DESC, id",
+        params,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_recurring_series_by_id(conn: sqlite3.Connection, series_id: int) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM bank_recurring_series WHERE id=?", (series_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_recurring_series(conn: sqlite3.Connection, owner: str, candidate: dict) -> int:
+    """Insert a new suggestion, or refresh an existing series' occurrence data
+    (confidence/next_expected_date/last_seen_date) — never touches `status`,
+    so a previously confirmed or dismissed series stays that way regardless
+    of what a later detection run finds."""
+    existing = conn.execute(
+        "SELECT id FROM bank_recurring_series WHERE owner=? AND counterparty_key=? AND category IS ?",
+        (owner, candidate["counterparty_key"], candidate.get("category")),
+    ).fetchone()
+    if existing:
+        conn.execute(
+            """UPDATE bank_recurring_series SET
+                   expected_amount=:expected_amount, amount_tolerance=:amount_tolerance,
+                   interval_days=:interval_days, confidence=:confidence,
+                   next_expected_date=:next_expected_date, last_seen_date=:last_seen_date,
+                   updated_at=datetime('now')
+               WHERE id=:_id""",
+            {**candidate, "_id": existing["id"]},
+        )
+        series_id = existing["id"]
+    else:
+        cur = conn.execute(
+            """INSERT INTO bank_recurring_series
+               (owner, label, counterparty_key, category, expected_amount, amount_tolerance,
+                interval_days, confidence, next_expected_date, last_seen_date)
+               VALUES (:owner, :label, :counterparty_key, :category, :expected_amount, :amount_tolerance,
+                       :interval_days, :confidence, :next_expected_date, :last_seen_date)""",
+            {**candidate, "owner": owner},
+        )
+        series_id = cur.lastrowid
+    conn.commit()
+    return series_id
+
+
+def set_recurring_series_members(conn: sqlite3.Connection, series_id: int, tx_ids: list) -> None:
+    conn.execute("DELETE FROM bank_recurring_members WHERE series_id=?", (series_id,))
+    for tx_id in tx_ids:
+        conn.execute(
+            "INSERT OR IGNORE INTO bank_recurring_members (series_id, tx_id) VALUES (?, ?)",
+            (series_id, tx_id),
+        )
+    conn.commit()
+
+
+def update_recurring_series(conn: sqlite3.Connection, series_id: int, data: dict) -> None:
+    allowed = {"label", "category", "status"}
+    fields = {k: v for k, v in data.items() if k in allowed}
+    if not fields:
+        return
+    set_clause = ", ".join(f"{k}=:{k}" for k in fields) + ", updated_at=datetime('now')"
+    fields["_id"] = series_id
+    conn.execute(f"UPDATE bank_recurring_series SET {set_clause} WHERE id=:_id", fields)
+    conn.commit()
+
+
+def delete_recurring_series(conn: sqlite3.Connection, series_id: int) -> None:
+    conn.execute("DELETE FROM bank_recurring_series WHERE id=?", (series_id,))
+    conn.commit()
