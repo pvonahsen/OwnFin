@@ -1,11 +1,14 @@
-fastapi
-uvicorn[standard]
-yfinance
-apscheduler>=3.10,<4.0
-pandas
-openpyxl
-python-multipart
-pytest
-httpx
-enablebanking_sdk
-fints
+fastapi==0.139.0
+uvicorn[standard]==0.50.2
+yfinance==1.5.1
+apscheduler==3.11.3
+pandas==3.0.3
+openpyxl==3.1.5
+python-multipart==0.0.32
+pytest==9.1.1
+httpx==0.28.1
+
+# Security-sensitive: private key / bank credentials pass through these two.
+# Bump only in a dedicated PR and re-review before upgrading (see CLAUDE.md).
+enablebanking_sdk==0.1.6
+fints==5.0.0
