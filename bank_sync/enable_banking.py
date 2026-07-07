@@ -88,6 +88,14 @@ class EnableBankingClient:
         )
         return {"url": response.url, "authorization_id": response.authorization_id, "state": state}
 
+    def close_session(self, session_id: str) -> None:
+        """Best-effort revoke of the PSD2 consent/session server-side, so
+        removing a connection actually ends Enable Banking's read access
+        instead of merely forgetting about it locally. Callers should treat
+        failures as non-fatal — the local connection row is still deleted
+        either way."""
+        self._get_service().delete_user_session(session_id, psu_headers={})
+
     def complete_authorization(self, code: str) -> dict:
         """Exchange the redirect `code` for an active session. Returns
         {session_id, accounts: [{uid, iban, name, currency}], consent_expires_at}."""

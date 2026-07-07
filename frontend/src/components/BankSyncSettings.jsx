@@ -7,11 +7,23 @@ const STATUS_LABEL = {
   expired: { de: 'Abgelaufen',       en: 'Expired' },
 };
 
+const PROVIDER_LABEL = {
+  enablebanking: { de: 'via Enable Banking (Drittanbieter)', en: 'via Enable Banking (third party)' },
+  fints:         { de: 'FinTS — direkt, kein Drittanbieter', en: 'FinTS — direct, no third party' },
+};
+
 function fmtDateTime(iso, lang) {
   if (!iso) return lang === 'de' ? 'Noch nie' : 'Never';
   return new Date(iso).toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB', {
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
   });
+}
+
+function fmtDate(iso, lang) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  return d.toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 export default function BankSyncSettings({ currentUser, lang }) {
@@ -115,6 +127,12 @@ export default function BankSyncSettings({ currentUser, lang }) {
                   {STATUS_LABEL[c.status]?.[lang] || c.status}
                 </span>
               </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 3 }}>
+                {PROVIDER_LABEL[c.provider]?.[lang]}
+                {c.consent_expires_at && fmtDate(c.consent_expires_at, lang) && (
+                  <> · {de ? 'Zugriff gültig bis' : 'Access valid until'} {fmtDate(c.consent_expires_at, lang)}</>
+                )}
+              </div>
               {c.last_error && (
                 <div style={{ fontSize: 11, color: 'var(--neg)', marginTop: 4 }}>{c.last_error}</div>
               )}
@@ -148,6 +166,24 @@ export default function BankSyncSettings({ currentUser, lang }) {
 
       {status.enablebanking_configured && (
         <div style={{ padding: '10px 14px' }}>
+          <div style={{
+            fontSize: 11.5, color: 'var(--ink-faint)', lineHeight: 1.5,
+            marginBottom: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-sunken)',
+          }}>
+            {de ? (
+              <>
+                <strong>Enable Banking</strong> ruft Kontodaten über einen lizenzierten Drittanbieter ab — dieser sieht deine Transaktionen.{' '}
+                <strong>FinTS</strong> (für DKB, Comdirect u. a.) verbindet sich direkt mit deiner Bank, ganz ohne Drittanbieter, ist aber
+                aktuell nur über die API einzurichten (siehe CLAUDE.md). Bevorzuge FinTS, wenn deine Bank es unterstützt.
+              </>
+            ) : (
+              <>
+                <strong>Enable Banking</strong> retrieves account data via a licensed third-party service — that service sees your transactions.{' '}
+                <strong>FinTS</strong> (for DKB, Comdirect, etc.) connects directly to your bank with no third party at all, but is currently
+                only set up via the API (see CLAUDE.md). Prefer FinTS when your bank supports it.
+              </>
+            )}
+          </div>
           {!picking ? (
             <button
               onClick={openPicker}

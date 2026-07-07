@@ -190,5 +190,20 @@ def remove_connection(connection_id: int, db: sqlite3.Connection = Depends(datab
     connection = database.get_bank_sync_connection(db, connection_id)
     if not connection:
         raise HTTPException(404, "Connection nicht gefunden")
+
+    revoked = None
+    if connection["provider"] == "enablebanking" and connection.get("session_id"):
+        client = EnableBankingClient()
+        if client.is_configured():
+            try:
+                client.close_session(connection["session_id"])
+                revoked = True
+            except Exception as e:
+                revoked = False
+                logger.warning(
+                    f"Could not revoke Enable Banking session for connection {connection_id}"
+                    f" (removing locally anyway): {e}"
+                )
+
     database.delete_bank_sync_connection(db, connection_id)
-    return {"ok": True}
+    return {"ok": True, "remote_session_revoked": revoked}

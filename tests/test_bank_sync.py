@@ -361,6 +361,67 @@ def test_delete_nonexistent_connection_404(client):
     assert r.status_code == 404
 
 
+def _connect_enablebanking(client, db_conn, owner="Paul", session_id="sess-1", state="state-eb"):
+    database.create_pending_auth(db_conn, state, owner, "TestBank")
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.complete_authorization.return_value = {
+            "session_id": session_id,
+            "accounts": [{"uid": "acc-uid-1", "iban": "AT12345", "name": "Girokonto", "currency": "EUR"}],
+            "consent_expires_at": "2026-09-01T00:00:00Z",
+        }
+        client.get(f"/api/banking/sync/callback?code=abc&state={state}", follow_redirects=False)
+    conns = client.get(f"/api/banking/sync/connections?owner={owner}").json()
+    return conns[0]["id"]
+
+
+def test_delete_enablebanking_connection_revokes_remote_session(client, db_conn):
+    connection_id = _connect_enablebanking(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.close_session.return_value = None
+        r = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r.status_code == 200
+    assert r.json()["remote_session_revoked"] is True
+    MockClient.return_value.close_session.assert_called_once_with("sess-1")
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert not any(c["id"] == connection_id for c in conns)
+
+
+def test_delete_enablebanking_connection_tolerates_revoke_failure(client, db_conn):
+    """A failed remote revoke must not block local deletion — the connection
+    is still removed, the failure is only surfaced in the response flag."""
+    connection_id = _connect_enablebanking(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.close_session.side_effect = RuntimeError("upstream 500")
+        r = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r.status_code == 200
+    assert r.json()["remote_session_revoked"] is False
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert not any(c["id"] == connection_id for c in conns)
+
+
+def test_delete_fints_connection_does_not_attempt_revoke(client):
+    with patch("routers.bank_sync.FinTSClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        r = client.post("/api/banking/sync/connect-fints", json={
+            "owner": "Paul", "blz": "1", "login": "u", "account_iban": "DE1", "endpoint": "e",
+        })
+    connection_id = r.json()["connection_id"]
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockEB:
+        r2 = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r2.status_code == 200
+    assert r2.json()["remote_session_revoked"] is None
+    MockEB.return_value.close_session.assert_not_called()
+
+
 def test_run_sync_nonexistent_connection_404(client):
     r = client.post("/api/banking/sync/999999/run", json={})
     assert r.status_code == 404

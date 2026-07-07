@@ -4,6 +4,13 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.10-beta] — 2026-07-07
+
+### Security
+- **Bank sync data-exposure hardening** (closes #33): removing a connection now revokes the remote Enable Banking session (`DELETE /api/banking/sync/{id}` calls the SDK's `delete_user_session`, best-effort) instead of only deleting the local record; `BankSyncSettings.jsx` shows a data-flow explainer (FinTS = direct/no third party vs Enable Banking = licensed intermediary) before connecting and surfaces `consent_expires_at` per connection; README/CLAUDE.md now lead with "prefer FinTS when your bank supports it"
+
+---
+
 ## [2.8.7-beta] — 2026-07-07
 
 ### Added
