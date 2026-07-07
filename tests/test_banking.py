@@ -284,3 +284,169 @@ def test_apply_rules_retroactively(client):
 
     txns_after = client.get("/api/banking/transactions?owner=Paul").json()
     assert txns_after[0]["custom_category"] == "Medien"
+
+
+# ── include_individual toggle (Gemeinsam: joint-only by default) ────────────
+
+def _bank_account(db_conn, owner, name):
+    import database
+    return database.create_bank_account(db_conn, {
+        "name": name, "account_type": "checking", "owner": owner,
+        "bank": "Test", "iban": None, "currency": "EUR",
+    })
+
+
+def _insert_tx(db_conn, account_id, date, amount, desc="Test", category="Andere", h=None):
+    db_conn.execute(
+        """INSERT INTO bank_transactions
+           (account_id, date, amount, description, counterparty, counterparty_iban,
+            booking_type, original_category, is_transfer, split_ratio, imported_hash)
+           VALUES (?,?,?,?,?,?,?,?,0,1.0,?)""",
+        (account_id, date, amount, desc, desc, None, "SEPA", category, h or f"{account_id}-{date}-{amount}-{desc}"),
+    )
+    db_conn.commit()
+
+
+def _seed_gemeinsam_and_individual_spend(db_conn):
+    joint = _bank_account(db_conn, "Gemeinsam", "Joint")
+    paul = _bank_account(db_conn, "Paul", "Paul Individual")
+    lena = _bank_account(db_conn, "Lena", "Lena Individual")
+    _insert_tx(db_conn, joint, "2026-06-01", -100.0, desc="Rent")
+    _insert_tx(db_conn, paul, "2026-06-02", -50.0, desc="Paul Coffee")
+    _insert_tx(db_conn, lena, "2026-06-03", -30.0, desc="Lena Snack")
+    return joint, paul, lena
+
+
+def test_transactions_feed_ignores_include_individual_param(client, db_conn):
+    """The transaction-listing endpoint must stay strictly joint-account-only
+    regardless of the query param — it's not wired to accept it at all."""
+    _seed_gemeinsam_and_individual_spend(db_conn)
+
+    without = client.get("/api/banking/transactions?owner=Gemeinsam").json()
+    with_param = client.get("/api/banking/transactions?owner=Gemeinsam&include_individual=true").json()
+    assert len(without) == 1
+    assert len(with_param) == 1
+    assert without[0]["description"] == "Rent"
+
+
+def test_cashflow_gemeinsam_defaults_to_joint_only(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    rows = client.get("/api/banking/cashflow?owner=Gemeinsam&months=12").json()
+    total_expenses = sum(r["expenses"] for r in rows)
+    assert total_expenses == pytest.approx(-100.0)
+
+
+def test_cashflow_gemeinsam_include_individual_sums_all(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    rows = client.get("/api/banking/cashflow?owner=Gemeinsam&months=12&include_individual=true").json()
+    total_expenses = sum(r["expenses"] for r in rows)
+    assert total_expenses == pytest.approx(-180.0)  # -100 -50 -30
+
+
+def test_cashflow_individual_owner_unaffected_by_toggle(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    without = client.get("/api/banking/cashflow?owner=Paul&months=12").json()
+    with_toggle = client.get("/api/banking/cashflow?owner=Paul&months=12&include_individual=true").json()
+    assert sum(r["expenses"] for r in without) == pytest.approx(-50.0)
+    assert sum(r["expenses"] for r in with_toggle) == pytest.approx(-50.0)
+
+
+def test_breakdown_gemeinsam_defaults_to_joint_only(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    rows = client.get("/api/banking/breakdown?owner=Gemeinsam&month=2026-06").json()
+    total_expenses = sum(r["expenses"] for r in rows)
+    assert total_expenses == pytest.approx(100.0)
+
+
+def test_breakdown_gemeinsam_include_individual_sums_all(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    rows = client.get("/api/banking/breakdown?owner=Gemeinsam&month=2026-06&include_individual=true").json()
+    total_expenses = sum(r["expenses"] for r in rows)
+    assert total_expenses == pytest.approx(180.0)
+
+
+def test_budgets_gemeinsam_defaults_to_joint_only(client, db_conn):
+    joint, paul, lena = _seed_gemeinsam_and_individual_spend(db_conn)
+    client.put("/api/banking/budgets", json={
+        "category": "Andere", "owner": "Gemeinsam", "month": "2026-06", "amount": 500.0,
+    })
+    rows = client.get("/api/banking/budgets?owner=Gemeinsam&month=2026-06").json()
+    andere = next(r for r in rows if r["category"] == "Andere")
+    assert andere["spent"] == pytest.approx(100.0)
+
+
+def test_budgets_gemeinsam_include_individual_sums_all(client, db_conn):
+    _seed_gemeinsam_and_individual_spend(db_conn)
+    client.put("/api/banking/budgets", json={
+        "category": "Andere", "owner": "Gemeinsam", "month": "2026-06", "amount": 500.0,
+    })
+    rows = client.get("/api/banking/budgets?owner=Gemeinsam&month=2026-06&include_individual=true").json()
+    andere = next(r for r in rows if r["category"] == "Andere")
+    assert andere["spent"] == pytest.approx(180.0)
+
+
+# ── /api/banking/budgets, /cashflow, /breakdown (previously untested) ───────
+
+def test_budgets_returns_empty_when_none_set(client):
+    rows = client.get("/api/banking/budgets?owner=Paul&month=2026-06").json()
+    assert rows == []
+
+
+def test_budgets_template_fills_gap_when_no_month_specific(client, db_conn):
+    _bank_account(db_conn, "Paul", "Acct")
+    client.put("/api/banking/budgets", json={
+        "category": "Lebensmittel", "owner": "Paul", "month": "template", "amount": 300.0, "is_template": True,
+    })
+    rows = client.get("/api/banking/budgets?owner=Paul&month=2026-06").json()
+    assert len(rows) == 1
+    assert rows[0]["budget"] == pytest.approx(300.0)
+    assert rows[0]["is_template"] is True
+
+
+def test_budgets_month_specific_overrides_template(client, db_conn):
+    _bank_account(db_conn, "Paul", "Acct")
+    client.put("/api/banking/budgets", json={
+        "category": "Lebensmittel", "owner": "Paul", "month": "template", "amount": 300.0, "is_template": True,
+    })
+    client.put("/api/banking/budgets", json={
+        "category": "Lebensmittel", "owner": "Paul", "month": "2026-06", "amount": 350.0, "is_template": False,
+    })
+    rows = client.get("/api/banking/budgets?owner=Paul&month=2026-06").json()
+    assert rows[0]["budget"] == pytest.approx(350.0)
+    assert rows[0]["is_template"] is False
+
+
+def test_cashflow_returns_income_and_expenses_shape(client, db_conn):
+    acct = _bank_account(db_conn, "Paul", "Acct")
+    _insert_tx(db_conn, acct, "2026-06-01", 2000.0, desc="Salary")
+    _insert_tx(db_conn, acct, "2026-06-05", -400.0, desc="Rent")
+
+    rows = client.get("/api/banking/cashflow?owner=Paul&months=3").json()
+    assert len(rows) == 1
+    assert rows[0]["month"] == "2026-06"
+    assert rows[0]["income"] == pytest.approx(2000.0)
+    assert rows[0]["expenses"] == pytest.approx(-400.0)
+
+
+def test_cashflow_excludes_transfers(client, db_conn):
+    acct = _bank_account(db_conn, "Paul", "Acct")
+    db_conn.execute(
+        """INSERT INTO bank_transactions
+           (account_id, date, amount, description, is_transfer, split_ratio, imported_hash)
+           VALUES (?,?,?,?,1,1.0,?)""",
+        (acct, "2026-06-01", -500.0, "Pocket transfer", "t1"),
+    )
+    db_conn.commit()
+    rows = client.get("/api/banking/cashflow?owner=Paul&months=3").json()
+    assert rows == []
+
+
+def test_breakdown_sorted_by_expense_desc(client, db_conn):
+    acct = _bank_account(db_conn, "Paul", "Acct")
+    _insert_tx(db_conn, acct, "2026-06-01", -50.0, desc="Small", category="Freizeit")
+    _insert_tx(db_conn, acct, "2026-06-02", -400.0, desc="Big", category="Miete")
+
+    rows = client.get("/api/banking/breakdown?owner=Paul&month=2026-06").json()
+    assert rows[0]["category"] == "Miete"
+    assert rows[0]["expenses"] == pytest.approx(400.0)
+    assert rows[1]["category"] == "Freizeit"

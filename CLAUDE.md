@@ -1,12 +1,23 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.7-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.8-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.8-beta — 2026-07-07 — Phase 1: Recurring Detection + Budgets/Cashflow/Breakdown
+- **Recurring/regular-expense detection** (`recurring.py`, new top-level module, pure function, no DB access): `detect_recurring_series(transactions) -> list`. Groups by counterparty (IBAN, else normalized name) within the same signed direction, clusters amounts within tolerance (median ±10% or ±€2, whichever larger — greedy single-linkage on sorted amounts, chains against the running cluster median so a wide total range can still be one cluster), then requires ≥3 occurrences with date-gap coefficient-of-variation ≤0.35 matching a period bucket (weekly=7d/monthly=30d/quarterly=91d/annual=365d, ±20% tolerance). Deterministic, explainable, biased toward false negatives (nothing is ever auto-confirmed).
+- **New tables** `bank_recurring_series` (owner, label, counterparty_key, category, expected_amount, amount_tolerance, interval_days, confidence, status: suggested|confirmed|dismissed, next_expected_date, last_seen_date) and `bank_recurring_members` (series_id, tx_id — which transactions belong to a series).
+- **`database.upsert_recurring_series()`**: on re-detection, refreshes occurrence data (confidence/dates) for an existing series but **never touches `status`** — a confirmed or dismissed series stays that way regardless of what later detection runs find. This is the core suggest-and-confirm guarantee; don't weaken it.
+- **New endpoints**: `POST /api/banking/recurring/detect?owner=`, `GET /api/banking/recurring?owner=&status=`, `PATCH/DELETE /api/banking/recurring/{id}`.
+- **Wired up previously-dead endpoints**: `GET /api/banking/budgets`, `/cashflow`, `/breakdown` now have real frontend callers (`BudgetsPanel.jsx`, `CashflowChart.jsx`, `CategoryBreakdown.jsx` in Giro tab) after being backend-only since introduction.
+- **Gemeinsam `include_individual` toggle**: `database.banking._owner_condition(conn, owner, include_individual)` — for `owner='Gemeinsam'`, defaults to the literal joint account only (`a.owner='Gemeinsam'`), matching the transaction feed; `include_individual=True` expands to `a.owner IN ('Gemeinsam', ...member_ids)` via `users.member_ids`. Wired into `get_bank_transactions()` and `get_bank_cashflow()`, and through them into the `/budgets`, `/cashflow`, `/breakdown` router endpoints (all accept a new `include_individual: bool` query param). **`GET /api/banking/transactions` deliberately does NOT accept this param** — the transaction feed must always stay joint-account-only; don't add it there.
+- **Fixed pre-existing bug**: `get_bank_cashflow(owner='Gemeinsam')` previously had no owner filter at all (silently summed every transaction in the DB across every owner) — now correctly defaults to joint-only like everything else, `include_individual=True` is the explicit opt-in.
+- **Frontend**: `GiroHero` gets a new "+ Einzelkonten / + Individual accounts" toggle button (visible only for the Gemeinsam user), state lives in `GiroTab`. New `RecurringCard.jsx` for the suggestion queue + confirmed list + monthly rollup.
+- **Tests**: 189 backend (was 160) — new `tests/test_banking_recurring.py` (15: pure algorithm + full endpoint flow including the re-detect-never-un-confirms invariant and owner-scoping isolation) and 14 additions to `tests/test_banking.py` (toggle correctness across all three endpoints, previously-untested budgets/cashflow/breakdown basics).
 
 ### v2.8.7-beta — 2026-07-07 — Phase 0: Automated Bank Sync
 - **New `bank_sync/` package**: `enable_banking.py` (PSD2 aggregator client, wraps `enablebanking_sdk`), `fints_client.py` (direct FinTS/HBCI client, wraps `fints`), `sync_runner.py` (`run_connection_sync`, `run_all_active_connections` — provider-agnostic orchestration).
@@ -196,13 +207,14 @@ CSV import (`POST /api/banking/import`) always works with zero setup and remains
 
 Run tests before and after any backend or logic change to catch regressions automatically.
 
-**Backend** (160 tests):
+**Backend** (189 tests):
 ```bash
 pytest tests/ -q
 ```
 - `tests/test_calculations.py` — 20 pure-math unit tests (projection, IRR, phase model)
 - `tests/test_routers_portfolio.py` — 9 integration tests for `/api/portfolio/summary` and `/api/positions`
-- `tests/test_banking.py` — 31 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply
+- `tests/test_banking.py` — 45 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply, `include_individual` toggle across budgets/cashflow/breakdown, budgets/cashflow/breakdown basics
+- `tests/test_banking_recurring.py` — 15 tests: detection algorithm (clean/jittery/one-off/irregular fixtures, credit/debit separation, determinism), full recurring endpoint flow, re-detect-never-un-confirms invariant, owner scoping
 - `tests/test_bank_sync.py` — 30 tests: shared ingestion pipeline, Enable Banking/FinTS field mapping, sync runner (dedup, per-connection failure isolation), full `/api/banking/sync/*` router incl. PSD2 pending-auth flow — all provider calls mocked, no live credentials needed
 - `tests/test_realized_gains.py` — 13 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping, configurable rate
 - `tests/test_sparplans.py` — 13 tests: response envelope shape, execute unit calculation, edit, 404 guards
@@ -229,6 +241,7 @@ cd frontend && npm test
 |---|---|
 | `database/` | DB package: `core.py` (migrations, init_db), `portfolio.py`, `planning.py`, `banking.py`, `broker_cash.py`, `bank_sync.py` (connections + pending-auth CRUD) |
 | `bank_sync/` | Automated bank sync: `enable_banking.py`, `fints_client.py`, `sync_runner.py` (provider-agnostic orchestration) |
+| `recurring.py` | Recurring/regular-expense detection — pure function, no DB access |
 | `isin_lookup.py` | ISIN → Yahoo Finance ticker via OpenFIGI API |
 | `calculations.py` | portfolio_value, IRR, projection |
 | `scheduler.py` | APScheduler jobs (price sync, bank sync, auto-checkin) |
@@ -242,7 +255,9 @@ cd frontend && npm test
 | `frontend/src/tabs/UbersichtTab.jsx` | Dashboard (Hero, KPIs, chart, monthly review) |
 | `frontend/src/tabs/PortfolioTab.jsx` | Portfolio views, realized gains, transaction form |
 | `frontend/src/tabs/ProjektionTab.jsx` | Scenario chart, sparplan management, check-in history |
-| `frontend/src/tabs/GiroTab.jsx` | Banking, rule editor, transaction feed |
+| `frontend/src/tabs/GiroTab.jsx` | Banking, rule editor, transaction feed, budgets/cashflow/breakdown/recurring panels |
 | `frontend/src/components/BankSyncSettings.jsx` | "Connected accounts" panel — bank picker, connect/sync/remove |
+| `frontend/src/components/RecurringCard.jsx` | Recurring-expense suggestion queue, confirm/dismiss, monthly rollup |
+| `frontend/src/components/BudgetsPanel.jsx`, `CashflowChart.jsx`, `CategoryBreakdown.jsx` | Thin wrappers around `SvgLineChart`/`SvgDonut` for the previously-backend-only budgets/cashflow/breakdown endpoints |
 | `frontend/src/calculations.js` | `calcProjMonthly`, `calcProj`, `moOffset`, helpers |
 | `frontend/src/components/charts/SvgLineChart.jsx` | SVG line chart, supports `{x,y}` data points |

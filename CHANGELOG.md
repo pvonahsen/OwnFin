@@ -4,6 +4,19 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.8-beta] — 2026-07-07
+
+### Added
+- **Recurring/regular-expense detection (Phase 1)**: deterministic suggest-and-confirm detection over transaction history — clusters by counterparty + amount tolerance + date-interval regularity (weekly/monthly/quarterly/annual), never auto-confirms. New `bank_recurring_series`/`bank_recurring_members` tables, `recurring.py` detection module, `POST /api/banking/recurring/detect`, `GET/PATCH/DELETE /api/banking/recurring[/{id}]`. Giro tab gets a new "Recurring expenses" card (suggestion queue, confirm/dismiss, monthly committed-spend rollup)
+- **Budgets, cashflow, and category-breakdown UI**: wired up the existing (previously backend-only) `/api/banking/budgets`, `/cashflow`, `/breakdown` endpoints — new `BudgetsPanel`, `CashflowChart`, `CategoryBreakdown` components in the Giro tab
+- **Gemeinsam "include individual accounts" toggle**: budgets/cashflow/breakdown can now optionally sum in both members' individual-account spending alongside the joint account (default stays joint-only, matching the existing transaction feed) — the transaction feed itself is unaffected either way
+- **Expanded test suite**: 29 new tests (189 total) — detection algorithm correctness (clean/jittery/one-off/irregular fixtures, credit/debit separation, determinism), full recurring endpoint coverage including the "never un-confirm on re-detect" invariant, and the include_individual toggle across all three endpoints
+
+### Fixed
+- `get_bank_cashflow(owner='Gemeinsam')` previously applied no owner filter at all (summed literally every transaction in the database regardless of owner) — now correctly defaults to the joint account only, consistent with the rest of the banking module, with `include_individual=true` as the explicit opt-in for the combined view
+
+---
+
 ## [2.8.7-beta] — 2026-07-07
 
 ### Added

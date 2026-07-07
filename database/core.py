@@ -246,6 +246,37 @@ def _migrate_add_bank_sync_connections(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_add_recurring_tables(conn: sqlite3.Connection) -> None:
+    """Recurring/regular-expense detection (Phase 1): suggest-and-confirm —
+    detection never auto-confirms, the user always taps confirm/dismiss."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS bank_recurring_series (
+            id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner              TEXT NOT NULL,
+            label              TEXT NOT NULL,
+            counterparty_key   TEXT NOT NULL,
+            category           TEXT,
+            expected_amount    REAL NOT NULL,
+            amount_tolerance   REAL NOT NULL DEFAULT 0.1,
+            interval_days      INTEGER NOT NULL,
+            confidence         REAL NOT NULL DEFAULT 0,
+            status             TEXT NOT NULL DEFAULT 'suggested',  -- suggested | confirmed | dismissed
+            next_expected_date TEXT,
+            last_seen_date     TEXT,
+            created_at         TEXT DEFAULT (datetime('now')),
+            updated_at         TEXT DEFAULT (datetime('now')),
+            UNIQUE(owner, counterparty_key, category)
+        );
+
+        CREATE TABLE IF NOT EXISTS bank_recurring_members (
+            series_id INTEGER NOT NULL REFERENCES bank_recurring_series(id) ON DELETE CASCADE,
+            tx_id     INTEGER NOT NULL REFERENCES bank_transactions(id) ON DELETE CASCADE,
+            PRIMARY KEY (series_id, tx_id)
+        );
+    """)
+    conn.commit()
+
+
 def _migrate_add_broker_cash_history(conn: sqlite3.Connection) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS broker_cash_history (
@@ -716,6 +747,7 @@ def init_db() -> None:
     _run_once(conn, "add_position_sync_error_v1",    _migrate_add_position_sync_error)
     _run_once(conn, "add_broker_cash_history_v1",    _migrate_add_broker_cash_history)
     _run_once(conn, "add_bank_sync_connections_v1",  _migrate_add_bank_sync_connections)
+    _run_once(conn, "add_recurring_tables_v1",       _migrate_add_recurring_tables)
 
     # Startup recalculation — not a migration, always runs
     _recalc_all_positions(conn)
