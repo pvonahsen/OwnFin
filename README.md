@@ -85,7 +85,7 @@ Frontend dev server runs on `:5173` and proxies API calls to `:8001`.
 
 ```bash
 # Tests
-pytest tests/ -q          # 160 backend tests
+pytest tests/ -q          # 189 backend tests
 cd frontend && npm test   # 74 frontend tests
 ```
 
@@ -124,7 +124,8 @@ Savings phases are configured per user — each has a name, duration in months, 
 - **Database:** SQLite at `/data/dashboard.db` (WAL mode, stays on your server)
 - **Price data:** Yahoo Finance via `yfinance` (ticker lookups only)
 - **ISIN lookup:** OpenFIGI API (on new position creation, to find the Yahoo ticker)
-- **Automated bank sync (opt-in only):** if configured, Enable Banking (a licensed PSD2 intermediary) sees transaction data for accounts you explicitly link; FinTS/HBCI talks directly to your bank with no third party at all. Neither is enabled by default — CSV import has no external dependency. Credentials (private keys, PINs) are read from environment variables only, never committed to the repo or stored in the database.
+- **Automated bank sync (opt-in only):** if configured, Enable Banking (a licensed PSD2 intermediary) sees transaction data for accounts you explicitly link; FinTS/HBCI talks directly to your bank with no third party at all. Neither is enabled by default — CSV import has no external dependency. Credentials (private keys, PINs) are read from environment variables only, never committed to the repo or stored in the database. Removing a connection revokes Enable Banking's access server-side, not just locally.
+- **API access:** no CORS wildcard — the API only responds to same-origin requests by default (the frontend is served same-origin; nothing else needs cross-origin access). The per-owner Settings password is a cosmetic UI lock (hashed at rest, not plaintext) rather than real request authentication; for a standalone Docker deployment exposed beyond your LAN, set `API_AUTH_TOKEN` to require a bearer token on every API request (see `.env.example`). HA add-on installs already get access control from HA Ingress.
 - No analytics, no telemetry, no accounts
 
 ---

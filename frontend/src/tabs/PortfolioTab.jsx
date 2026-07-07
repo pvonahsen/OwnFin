@@ -3,7 +3,7 @@ import Spinner from '../components/Spinner.jsx';
 import SvgLineChart from '../components/charts/SvgLineChart.jsx';
 import SvgDonut from '../components/charts/SvgDonut.jsx';
 import { eur, eur2, pct, num, fmtDate, abbr } from '../utils.js';
-import { api, ownerUrl } from '../api.js';
+import { api, ownerUrl, authHeaders } from '../api.js';
 import { smoothPath } from '../utils.js';
 
 const CHART_COLORS = ['var(--c-1)','var(--c-2)','var(--c-3)','var(--c-4)','var(--c-5)','var(--c-6)','var(--c-7)'];
@@ -323,7 +323,7 @@ function ImportPortfolioSheet({ open, onClose, currentUser, lang, onImported }) 
       const fd = new FormData();
       fd.append('file', f);
       try {
-        const res = await fetch(ownerUrl('/api/transactions/import', currentUser), { method: 'POST', body: fd });
+        const res = await fetch(ownerUrl('/api/transactions/import', currentUser), { method: 'POST', headers: { ...authHeaders() }, body: fd });
         const data = await res.json();
         totalImported += data.imported ?? 0;
         totalSkipped += data.skipped ?? 0;

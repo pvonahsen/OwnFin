@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 import sqlite3
 
 import database
+import security
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -29,5 +30,18 @@ def write_settings(
     db: sqlite3.Connection = Depends(database.get_db),
 ):
     if owner != "Gemeinsam":
+        if "password" in data:
+            # Explicit set (hash it) or explicit clear (empty string) — both respected.
+            if data["password"]:
+                data = {**data, "password": security.hash_password(data["password"])}
+        else:
+            # GET strips password from the response, so any settings save that
+            # round-trips "current settings + one changed field" (nearly every
+            # settings UI in the app) would otherwise submit a payload with no
+            # password key at all — and save_settings replaces the whole blob,
+            # silently wiping a previously-set password. Preserve it instead.
+            current = database.get_settings(db, owner)
+            if current.get("password"):
+                data = {**data, "password": current["password"]}
         database.save_settings(db, data, owner)
     return {"ok": True}

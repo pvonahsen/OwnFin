@@ -169,3 +169,34 @@ def test_shared_date_field_syncs_to_paul(client):
 
     paul = client.get("/api/settings?owner=Paul").json()
     assert paul.get("ref_month") == "2026-06"
+
+
+# ── Password preservation across unrelated saves ─────────────────────────────
+# GET /api/settings strips "password" from the response, so any save that
+# round-trips "current settings + one changed field" (nearly every settings
+# UI in the app) submits a payload with no password key at all. Since
+# save_settings replaces the whole blob, this used to silently wipe a
+# previously-set password on the very next unrelated settings change.
+
+def test_password_survives_unrelated_settings_save(client, db_conn):
+    client.post("/api/settings?owner=Paul", json={"password": "hunter2"})
+
+    # Simulate the app's typical "GET current, merge one field, POST" pattern —
+    # the fetched settings never include "password" since GET strips it.
+    current = client.get("/api/settings?owner=Paul").json()
+    assert "password" not in current
+    client.post("/api/settings?owner=Paul", json={**current, "goal": 250000})
+
+    r = client.get("/api/auth/has-password?owner=Paul")
+    assert r.json()["has_password"] is True
+
+    verify = client.post("/api/auth/verify", json={"owner": "Paul", "password": "hunter2"})
+    assert verify.status_code == 200
+
+
+def test_password_explicit_empty_string_clears_it(client):
+    client.post("/api/settings?owner=Paul", json={"password": "hunter2"})
+    client.post("/api/settings?owner=Paul", json={"password": ""})
+
+    r = client.get("/api/auth/has-password?owner=Paul")
+    assert r.json()["has_password"] is False

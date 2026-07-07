@@ -4,9 +4,9 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import database
@@ -78,12 +78,45 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS middleware by default: the frontend is served same-origin by this
+# same app in production, and the Vite dev server proxies /api server-side
+# (see frontend/vite.config.js), so no cross-origin browser access is
+# legitimately needed. A wildcard here previously let any website's JS
+# fetch() this API from the LAN and read the response — see issue #32.
+# If a genuinely different frontend origin is required, set CORS_ALLOWED_ORIGIN
+# to that *exact* origin — never a wildcard.
+_cors_origin = os.environ.get("CORS_ALLOWED_ORIGIN")
+if _cors_origin:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[_cors_origin],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+# Optional shared-secret API auth, off by default (matches pre-existing
+# behavior — this app has no real session/login system, HA add-on installs
+# rely on HA Ingress for access control). Set API_AUTH_TOKEN to require
+# `Authorization: Bearer <token>` on every /api/* request; mainly useful for
+# standalone Docker deployments exposed beyond a trusted LAN. The bank
+# redirect callback must stay reachable unauthenticated. Read fresh on every
+# request (not cached at import time) so it's testable via monkeypatch/env
+# changes without needing to reload this module.
+_AUTH_EXEMPT_PATHS = {"/api/version", "/api/banking/sync/callback"}
+
+
+@app.middleware("http")
+async def api_auth_middleware(request: Request, call_next):
+    token = os.environ.get("API_AUTH_TOKEN")
+    if (
+        token
+        and request.url.path.startswith("/api/")
+        and request.url.path not in _AUTH_EXEMPT_PATHS
+    ):
+        if request.headers.get("Authorization") != f"Bearer {token}":
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
+
 
 # Alle Router einbinden
 app.include_router(settings_router.router)
