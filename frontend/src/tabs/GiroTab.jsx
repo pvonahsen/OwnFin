@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import Spinner from '../components/Spinner.jsx';
 import { eur, eur2, fmtDateLong } from '../utils.js';
 import { BUCKETS, bucketOfDynamic } from '../constants.js';
-import { api, authHeaders } from '../api.js';
+import { api } from '../api.js';
 
 // ── Category SVG icons (Feather Icons style, 24×24) ───────────────────────────
 const _IC = {
@@ -66,7 +66,7 @@ function ImportGiroSheet({ open, onClose, currentUser, lang, onImported, onSetti
       const fd = new FormData();
       fd.append('file', f);
       try {
-        const res = await fetch(`/api/banking/import?owner=${currentUser}&bank=${bank}`, { method: 'POST', headers: { ...authHeaders() }, body: fd });
+        const res = await fetch(`/api/banking/import?owner=${currentUser}&bank=${bank}`, { method: 'POST', body: fd });
         const data = await res.json();
         totalImported += data.imported ?? 0;
         totalRows += data.total_rows ?? ((data.imported ?? 0) + (data.skipped ?? 0));

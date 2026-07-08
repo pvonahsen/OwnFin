@@ -1,3 +1,6 @@
+import base64
+import binascii
+import hmac
 import json
 import logging
 import os
@@ -94,27 +97,53 @@ if _cors_origin:
         allow_headers=["*"],
     )
 
-# Optional shared-secret API auth, off by default (matches pre-existing
-# behavior — this app has no real session/login system, HA add-on installs
-# rely on HA Ingress for access control). Set API_AUTH_TOKEN to require
-# `Authorization: Bearer <token>` on every /api/* request; mainly useful for
-# standalone Docker deployments exposed beyond a trusted LAN. The bank
-# redirect callback must stay reachable unauthenticated. Read fresh on every
+# Optional shared-secret auth, off by default (matches pre-existing behavior —
+# this app has no real session/login system, HA add-on installs rely on HA
+# Ingress for access control). Set API_AUTH_TOKEN to require credentials on
+# EVERY request — not just /api/*, but the served frontend bundle and static
+# assets too. That's deliberate: the frontend has no server-side session, so
+# if only /api/* were guarded, the token would have to be baked into the
+# built JS bundle (via a build-time env var) for the app to call its own API
+# — and since the bundle itself would be unauthenticated, anyone who can
+# reach the server could download it and extract the token. Guarding
+# everything sidesteps that: browsers handle a Basic-Auth challenge natively
+# (native login prompt, credentials cached and re-attached automatically to
+# every same-origin request including the bundle) with no token ever baked
+# into frontend code. `Authorization: Bearer <token>` is also accepted, for
+# scripts/non-browser API clients. The bank redirect callback must stay
+# reachable unauthenticated either way. Read the token fresh on every
 # request (not cached at import time) so it's testable via monkeypatch/env
 # changes without needing to reload this module.
 _AUTH_EXEMPT_PATHS = {"/api/version", "/api/banking/sync/callback"}
 
 
+def _matches_token(candidate: str, token: str) -> bool:
+    return hmac.compare_digest(candidate.encode(), token.encode())
+
+
+def _is_authorized(auth_header: str, token: str) -> bool:
+    if auth_header.startswith("Bearer "):
+        return _matches_token(auth_header[len("Bearer "):], token)
+    if auth_header.startswith("Basic "):
+        try:
+            decoded = base64.b64decode(auth_header[len("Basic "):]).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            return False
+        _, _, password = decoded.partition(":")
+        return _matches_token(password, token)
+    return False
+
+
 @app.middleware("http")
 async def api_auth_middleware(request: Request, call_next):
     token = os.environ.get("API_AUTH_TOKEN")
-    if (
-        token
-        and request.url.path.startswith("/api/")
-        and request.url.path not in _AUTH_EXEMPT_PATHS
-    ):
-        if request.headers.get("Authorization") != f"Bearer {token}":
-            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    if token and request.url.path not in _AUTH_EXEMPT_PATHS:
+        if not _is_authorized(request.headers.get("Authorization", ""), token):
+            return JSONResponse(
+                {"detail": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="OwnFin"'},
+            )
     return await call_next(request)
 
 
