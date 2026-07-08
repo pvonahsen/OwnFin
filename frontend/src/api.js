@@ -3,6 +3,12 @@ const _checkOk = r =>
     throw new Error(body?.detail || body?.message || r.statusText || `HTTP ${r.status}`);
   });
 
+// Note on API_AUTH_TOKEN (see main.py): when set, it's enforced via HTTP
+// Basic Auth over every route, not just /api/*. Browsers handle that
+// natively (login prompt, credentials cached and re-attached automatically
+// to every same-origin request) — no token needs to be known to this file
+// or baked into the built bundle.
+
 export const api = {
   get:   url      => fetch(url).then(r => { if (!r.ok) throw new Error(r.statusText); return r.json(); }),
   post:  (url, d) => fetch(url, { method: 'POST',  headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }).then(_checkOk),

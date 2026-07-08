@@ -1,12 +1,15 @@
+import base64
+import binascii
+import hmac
 import json
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import database
@@ -78,12 +81,71 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# No CORS middleware by default: the frontend is served same-origin by this
+# same app in production, and the Vite dev server proxies /api server-side
+# (see frontend/vite.config.js), so no cross-origin browser access is
+# legitimately needed. A wildcard here previously let any website's JS
+# fetch() this API from the LAN and read the response — see issue #32.
+# If a genuinely different frontend origin is required, set CORS_ALLOWED_ORIGIN
+# to that *exact* origin — never a wildcard.
+_cors_origin = os.environ.get("CORS_ALLOWED_ORIGIN")
+if _cors_origin:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[_cors_origin],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+# Optional shared-secret auth, off by default (matches pre-existing behavior —
+# this app has no real session/login system, HA add-on installs rely on HA
+# Ingress for access control). Set API_AUTH_TOKEN to require credentials on
+# EVERY request — not just /api/*, but the served frontend bundle and static
+# assets too. That's deliberate: the frontend has no server-side session, so
+# if only /api/* were guarded, the token would have to be baked into the
+# built JS bundle (via a build-time env var) for the app to call its own API
+# — and since the bundle itself would be unauthenticated, anyone who can
+# reach the server could download it and extract the token. Guarding
+# everything sidesteps that: browsers handle a Basic-Auth challenge natively
+# (native login prompt, credentials cached and re-attached automatically to
+# every same-origin request including the bundle) with no token ever baked
+# into frontend code. `Authorization: Bearer <token>` is also accepted, for
+# scripts/non-browser API clients. The bank redirect callback must stay
+# reachable unauthenticated either way. Read the token fresh on every
+# request (not cached at import time) so it's testable via monkeypatch/env
+# changes without needing to reload this module.
+_AUTH_EXEMPT_PATHS = {"/api/version", "/api/banking/sync/callback"}
+
+
+def _matches_token(candidate: str, token: str) -> bool:
+    return hmac.compare_digest(candidate.encode(), token.encode())
+
+
+def _is_authorized(auth_header: str, token: str) -> bool:
+    if auth_header.startswith("Bearer "):
+        return _matches_token(auth_header[len("Bearer "):], token)
+    if auth_header.startswith("Basic "):
+        try:
+            decoded = base64.b64decode(auth_header[len("Basic "):]).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            return False
+        _, _, password = decoded.partition(":")
+        return _matches_token(password, token)
+    return False
+
+
+@app.middleware("http")
+async def api_auth_middleware(request: Request, call_next):
+    token = os.environ.get("API_AUTH_TOKEN")
+    if token and request.url.path not in _AUTH_EXEMPT_PATHS:
+        if not _is_authorized(request.headers.get("Authorization", ""), token):
+            return JSONResponse(
+                {"detail": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="OwnFin"'},
+            )
+    return await call_next(request)
+
 
 # Alle Router einbinden
 app.include_router(settings_router.router)

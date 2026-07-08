@@ -1,12 +1,19 @@
 # OwnFin — Developer Guide
 
-## Current Version: 2.8.7-beta (dev) / 2.8.1 (main)
+## Current Version: 2.8.11-beta (dev) / 2.8.1 (main)
 
 > **Versioning convention**: Milestone-based, not strict semver. MAJOR = significant redesign or feature epoch. MINOR = new feature. PATCH = bug fix. No external API consumers, so breaking-change semantics don't apply.
 
 > **For Claude Code sessions (web + desktop):** This file is the shared memory between sessions. Update it whenever you make a significant architectural change, add a new table, change a key business rule, or alter an API contract. Commit it with the same PR as the change so the next session always has accurate context.
 
 ## Recent Changes (update this section with each session)
+
+### v2.8.11-beta — 2026-07-07 — Security: CORS wildcard removal + password hashing + optional API auth (issue #32)
+- **CORS wildcard removed**: `main.py` no longer registers `CORSMiddleware` with `allow_origins=["*"]` by default. The frontend is served same-origin in production and the Vite dev server proxies `/api` server-side (`frontend/vite.config.js`), so no legitimate cross-origin browser access was ever needed — the wildcard let any website's JS `fetch()` the API from the LAN and read the full response. Set `CORS_ALLOWED_ORIGIN` (one exact origin, never a wildcard) only if a genuinely different frontend origin is required.
+- **Settings password now hashed**: new top-level `security.py` (`hash_password`/`verify_password`/`is_hashed`, stdlib `hashlib.scrypt`, no new dependency). `routers/settings.py::write_settings` hashes on set; `routers/auth.py::verify` compares against the hash, with a legacy-plaintext fallback that opportunistically upgrades old installs' plaintext password to a hash on next successful login.
+- **Fixed adjacent bug found while touching this code**: `GET /api/settings` strips `password` from its response, and `save_settings` replaces the whole JSON blob — so *any* settings save via the app's typical "fetch current, change one field, POST" pattern (nearly every settings UI: GiroSettings, ProjektionSettings, bucket colors, …) silently wiped a previously-set password, since the round-tripped payload never included it. `write_settings` now re-injects the currently-stored (hashed) password when the incoming payload doesn't include a `password` key at all — explicit empty string still clears it.
+- **Optional API auth covering every route, not just `/api/*`** (issue #40, revised from the original bearer-only design): new `API_AUTH_TOKEN` env var (unset by default = current open behavior, matching HA Ingress already providing access control for add-on installs). When set, `main.py`'s `api_auth_middleware` requires credentials on **every** request — the static frontend bundle included — because guarding only `/api/*` would have required baking the token into the built JS bundle via a `VITE_API_TOKEN` build-time var, and an unauthenticated bundle means that token is trivially extractable by anyone who can reach the server. Accepts `Authorization: Basic <base64(anything:token)>` (username is ignored, only the password is checked) — the middleware returns `401` with `WWW-Authenticate: Basic realm="OwnFin"` when missing, so browsers show a native login prompt and then automatically re-attach credentials to every same-origin request, no frontend code required — or `Authorization: Bearer <token>` for scripts/non-browser clients. Both compared via `hmac.compare_digest` (constant-time). Exempts `/api/version` and `/api/banking/sync/callback` (must stay reachable by the bank's own redirect). Token read fresh per-request, not cached at import time. The earlier `VITE_API_TOKEN`/`frontend/.env`/`authHeaders()` frontend plumbing has been removed entirely — no longer needed.
+- **Tests**: 195 backend (was 160) — new `test_security.py` (hash round-trip), `test_auth.py` (verify with hash + legacy-plaintext upgrade), `test_api_security.py` (CORS header absence, Basic + Bearer auth incl. exempt paths and static/root-path coverage), plus 2 new in `test_settings.py` (password survives an unrelated save, explicit clear still works).
 
 ### v2.8.7-beta — 2026-07-07 — Phase 0: Automated Bank Sync
 - **New `bank_sync/` package**: `enable_banking.py` (PSD2 aggregator client, wraps `enablebanking_sdk`), `fints_client.py` (direct FinTS/HBCI client, wraps `fints`), `sync_runner.py` (`run_connection_sync`, `run_all_active_connections` — provider-agnostic orchestration).
@@ -192,24 +199,33 @@ CSV import (`POST /api/banking/import`) always works with zero setup and remains
 
 **Never commit credentials**: `.env`, `*.pem`, `*.key` are git-ignored. FinTS PINs are never written to the database — only to environment variables (per-connection, via `FINTS_PIN_<id>`) or passed transiently in a manual-sync request body.
 
+## API Security
+
+- **No CORS by default.** `main.py` does not register `CORSMiddleware` unless `CORS_ALLOWED_ORIGIN` is explicitly set (to one exact origin — never a wildcard). The frontend is served same-origin in production and the Vite dev server proxies `/api` server-side, so cross-origin browser access was never actually needed; a wildcard here previously let any website read the full API response for a LAN-hosted instance. Don't re-add `allow_origins=["*"]`.
+- **API auth is optional and off by default.** This app has no real session/login system — the per-owner "password" (`settings.password`) is a cosmetic UI lock, not request authentication, and HA add-on installs already get access control from HA Ingress. For standalone Docker deployments exposed beyond a trusted LAN, set `API_AUTH_TOKEN`. When set, `main.py::api_auth_middleware` requires credentials on **every** request — not just `/api/*`, the static frontend bundle too (exempts only `/api/version` and `/api/banking/sync/callback`). **Don't scope this back down to `/api/*` only** — that was the original design (issue #32) and it was broken: the frontend would need the token baked into its built JS bundle via a `VITE_API_TOKEN` build-time var to call its own API, and since the bundle itself would be unauthenticated, the token was trivially extractable by anyone who could reach the server (issue #40). Guarding everything sidesteps this: accepts `Authorization: Basic <base64(anything:token)>` — browsers show a native login prompt on the first `401` (`WWW-Authenticate: Basic` header) and then auto-attach credentials to every same-origin request afterward, no frontend code involved — or `Authorization: Bearer <token>` for scripts. Both compared via `hmac.compare_digest`.
+- **Settings password is hashed** (`security.py`, stdlib `hashlib.scrypt`). `routers/settings.py::write_settings` hashes on set; `routers/auth.py::verify` checks the hash, with a legacy-plaintext fallback for pre-hashing installs that upgrades on next successful login. **Gotcha if you touch settings-saving code**: `GET /api/settings` strips `password` from its response, and `save_settings` replaces the entire JSON blob for that owner — so any settings save that doesn't explicitly include a `password` key would otherwise silently erase a previously-set password. `write_settings` guards against this by re-injecting the currently-stored password when the incoming payload omits the key entirely; only an explicit empty string clears it. Keep this guard if you refactor that endpoint.
+
 ## Testing
 
 Run tests before and after any backend or logic change to catch regressions automatically.
 
-**Backend** (160 tests):
+**Backend** (195 tests):
 ```bash
 pytest tests/ -q
 ```
-- `tests/test_calculations.py` — 20 pure-math unit tests (projection, IRR, phase model)
+- `tests/test_calculations.py` — 24 pure-math unit tests (projection, IRR, phase model)
 - `tests/test_routers_portfolio.py` — 9 integration tests for `/api/portfolio/summary` and `/api/positions`
-- `tests/test_banking.py` — 31 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply
+- `tests/test_banking.py` — 21 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply
 - `tests/test_bank_sync.py` — 30 tests: shared ingestion pipeline, Enable Banking/FinTS field mapping, sync runner (dedup, per-connection failure isolation), full `/api/banking/sync/*` router incl. PSD2 pending-auth flow — all provider calls mocked, no live credentials needed
-- `tests/test_realized_gains.py` — 13 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping, configurable rate
-- `tests/test_sparplans.py` — 13 tests: response envelope shape, execute unit calculation, edit, 404 guards
-- `tests/test_checkins.py` — 10 tests: upsert behavior, auto-checkin cash exclusion, Gemeinsam block, owner isolation
-- `tests/test_transactions.py` — 9 tests: Gemeinsam guard, sell units sign enforcement, owner isolation, CSV import, broker cash
-- `tests/test_settings.py` — 15 tests: GET shape, POST round-trip, Gemeinsam combined rates, shared date field sync
-- `tests/test_broker_cash.py` — 15 tests: empty state, single entry, Gemeinsam aggregation, summary cash_value, historical cash tracking
+- `tests/test_realized_gains.py` — 14 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping, configurable rate
+- `tests/test_sparplans.py` — 14 tests: response envelope shape, execute unit calculation, edit, 404 guards
+- `tests/test_checkins.py` — 11 tests: upsert behavior, auto-checkin cash exclusion, Gemeinsam block, owner isolation
+- `tests/test_transactions.py` — 11 tests: Gemeinsam guard, sell units sign enforcement, owner isolation, CSV import, broker cash
+- `tests/test_settings.py` — 14 tests: GET shape, POST round-trip, Gemeinsam combined rates, shared date field sync, password survives unrelated saves
+- `tests/test_broker_cash.py` — 14 tests: empty state, single entry, Gemeinsam aggregation, summary cash_value, historical cash tracking
+- `tests/test_security.py` — 7 tests: password hash format, verify accept/reject, random salt, `is_hashed` legacy detection
+- `tests/test_auth.py` — 11 tests: has-password, verify accept/reject, hashed storage, legacy-plaintext verify + opportunistic upgrade
+- `tests/test_api_security.py` — 15 tests: no CORS header by default, optional `API_AUTH_TOKEN` covering every route (Basic + Bearer accept/reject, `WWW-Authenticate` challenge, exempt paths, static/root-path coverage)
 
 **Frontend** (74 tests):
 ```bash
@@ -230,6 +246,7 @@ cd frontend && npm test
 | `database/` | DB package: `core.py` (migrations, init_db), `portfolio.py`, `planning.py`, `banking.py`, `broker_cash.py`, `bank_sync.py` (connections + pending-auth CRUD) |
 | `bank_sync/` | Automated bank sync: `enable_banking.py`, `fints_client.py`, `sync_runner.py` (provider-agnostic orchestration) |
 | `isin_lookup.py` | ISIN → Yahoo Finance ticker via OpenFIGI API |
+| `security.py` | Settings-password hashing (`hash_password`/`verify_password`/`is_hashed`) |
 | `calculations.py` | portfolio_value, IRR, projection |
 | `scheduler.py` | APScheduler jobs (price sync, bank sync, auto-checkin) |
 | `routers/portfolio.py` | Summary, history, performance, benchmark, monthly-review |

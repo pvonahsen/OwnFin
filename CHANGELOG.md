@@ -4,6 +4,16 @@ All notable changes to OwnFin are documented here.
 
 ---
 
+## [2.8.11-beta] — 2026-07-07
+
+### Security
+- **Removed CORS wildcard** (closes #32): the API no longer sends `Access-Control-Allow-Origin: *`, which previously let any website's JavaScript read API responses from a LAN-reachable instance. No cross-origin access was ever legitimately needed — the frontend is same-origin in production and the Vite dev server proxies `/api` server-side. Set `CORS_ALLOWED_ORIGIN` (one exact origin) only if you have a genuine cross-origin setup.
+- **Settings password now hashed at rest** instead of plaintext (`hashlib.scrypt`, new `security.py`), with automatic upgrade of any existing plaintext password on next successful login.
+- **Fixed**: settings saves that don't explicitly include a password (i.e. almost every settings UI in the app, since `GET /api/settings` never returns it) no longer silently erase a previously-set password.
+- **Optional API auth, covering the whole app** (closes #40, revised from the original `/api/*`-only + bearer-token-in-bundle design, which was extractable from the built JS bundle): set `API_AUTH_TOKEN` to require credentials on every request — the static frontend bundle included. Browsers handle it natively (HTTP Basic Auth login prompt, credentials auto-attached afterward, no build config needed); scripts can send a Bearer token instead. Off by default (HA add-on installs already get access control from HA Ingress).
+
+---
+
 ## [2.8.7-beta] — 2026-07-07
 
 ### Added
