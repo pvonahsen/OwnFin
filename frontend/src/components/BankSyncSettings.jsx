@@ -90,7 +90,12 @@ export default function BankSyncSettings({ currentUser, lang }) {
 
   const removeConnection = async (connectionId) => {
     if (!confirm(de ? 'Verbindung wirklich entfernen?' : 'Really remove this connection?')) return;
-    await api.del(`/api/banking/sync/${connectionId}`);
+    const result = await api.del(`/api/banking/sync/${connectionId}`);
+    if (result?.remote_session_revoked === 'deferred') {
+      alert(de
+        ? 'Entfernt. Andere Konten teilen sich dieselbe Enable-Banking-Freigabe — der Zugriff bleibt bestehen, bis auch das letzte davon entfernt wird.'
+        : "Removed. Other accounts share this Enable Banking consent — access stays active until the last one of them is removed too.");
+    }
     load();
   };
 

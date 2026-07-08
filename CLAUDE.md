@@ -9,10 +9,11 @@
 ## Recent Changes (update this section with each session)
 
 ### v2.8.10-beta — 2026-07-07 — Security: bank sync data-exposure hardening (issue #33)
-- **Consent revocation on delete**: `EnableBankingClient.close_session()` (wraps the SDK's `delete_user_session`) is called from `DELETE /api/banking/sync/{id}` when the connection is Enable Banking — best-effort, tolerates failure (`remote_session_revoked: true|false|null` in the response; `null` for FinTS, which has no server-side session to revoke). Removing a connection now actually ends third-party read access instead of only forgetting about it locally.
+- **Consent revocation on delete**: `EnableBankingClient.close_session()` (wraps the SDK's `delete_user_session`) is called from `DELETE /api/banking/sync/{id}` when the connection is Enable Banking — best-effort, tolerates failure (`remote_session_revoked: true|false|null|"deferred"` in the response; `null` for FinTS, which has no server-side session to revoke). Removing a connection now actually ends third-party read access instead of only forgetting about it locally.
+- **Shared-session safety** (issue #39): one PSD2 consent can cover multiple accounts, each getting its own `bank_sync_connections` row but sharing `session_id`. `remove_connection` now counts sibling rows on the same `session_id` before revoking — if any remain, revocation is deferred (`remote_session_revoked: "deferred"`) so the sibling connections' access isn't killed; only the *last* connection on a given session actually triggers `close_session`. UI shows an explanatory message when a deletion defers.
 - **UI transparency**: `BankSyncSettings.jsx` shows a data-flow explainer before connecting (FinTS = direct/no third party vs Enable Banking = licensed intermediary sees your transactions) and, per connection, the provider + `consent_expires_at` date.
 - **Docs**: new "Data flow — who sees your transactions" note under "Automated Bank Sync" below; README's setup section leads with the FinTS-preferred recommendation.
-- **Tests**: 163 backend (was 160) — 3 new in `test_bank_sync.py` covering revoke-on-delete, tolerating a revoke failure, and confirming FinTS deletes never attempt a revoke call.
+- **Tests**: 165 backend (was 160) — 5 new in `test_bank_sync.py` covering revoke-on-delete, tolerating a revoke failure, FinTS deletes never attempting a revoke call, deferred revocation when a sibling connection shares the session, and revocation firing once the last sibling is removed.
 
 ### v2.8.7-beta — 2026-07-07 — Phase 0: Automated Bank Sync
 - **New `bank_sync/` package**: `enable_banking.py` (PSD2 aggregator client, wraps `enablebanking_sdk`), `fints_client.py` (direct FinTS/HBCI client, wraps `fints`), `sync_runner.py` (`run_connection_sync`, `run_all_active_connections` — provider-agnostic orchestration).
@@ -208,14 +209,14 @@ CSV import (`POST /api/banking/import`) always works with zero setup and remains
 
 Run tests before and after any backend or logic change to catch regressions automatically.
 
-**Backend** (163 tests):
+**Backend** (165 tests):
 ```bash
 pytest tests/ -q
 ```
 - `tests/test_calculations.py` — 20 pure-math unit tests (projection, IRR, phase model)
 - `tests/test_routers_portfolio.py` — 9 integration tests for `/api/portfolio/summary` and `/api/positions`
 - `tests/test_banking.py` — 31 tests: `_parse_eur`, CSV import, dedup, categorization rules, categories CRUD, rules CRUD + retroactive apply
-- `tests/test_bank_sync.py` — 33 tests: shared ingestion pipeline, Enable Banking/FinTS field mapping, sync runner (dedup, per-connection failure isolation), full `/api/banking/sync/*` router incl. PSD2 pending-auth flow and Enable Banking consent revocation on delete — all provider calls mocked, no live credentials needed
+- `tests/test_bank_sync.py` — 35 tests: shared ingestion pipeline, Enable Banking/FinTS field mapping, sync runner (dedup, per-connection failure isolation), full `/api/banking/sync/*` router incl. PSD2 pending-auth flow and Enable Banking consent revocation on delete (incl. shared-session deferral) — all provider calls mocked, no live credentials needed
 - `tests/test_realized_gains.py` — 13 tests: KeSt 27.5% math, gain/loss split, dividend exclusion, by-year grouping, configurable rate
 - `tests/test_sparplans.py` — 13 tests: response envelope shape, execute unit calculation, edit, 404 guards
 - `tests/test_checkins.py` — 10 tests: upsert behavior, auto-checkin cash exclusion, Gemeinsam block, owner isolation

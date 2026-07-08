@@ -85,7 +85,7 @@ Frontend dev server runs on `:5173` and proxies API calls to `:8001`.
 
 ```bash
 # Tests
-pytest tests/ -q          # 163 backend tests
+pytest tests/ -q          # 165 backend tests
 cd frontend && npm test   # 74 frontend tests
 ```
 
