@@ -361,6 +361,122 @@ def test_delete_nonexistent_connection_404(client):
     assert r.status_code == 404
 
 
+def _connect_enablebanking(client, db_conn, owner="Paul", session_id="sess-1", state="state-eb"):
+    database.create_pending_auth(db_conn, state, owner, "TestBank")
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.complete_authorization.return_value = {
+            "session_id": session_id,
+            "accounts": [{"uid": "acc-uid-1", "iban": "AT12345", "name": "Girokonto", "currency": "EUR"}],
+            "consent_expires_at": "2026-09-01T00:00:00Z",
+        }
+        client.get(f"/api/banking/sync/callback?code=abc&state={state}", follow_redirects=False)
+    conns = client.get(f"/api/banking/sync/connections?owner={owner}").json()
+    return conns[0]["id"]
+
+
+def test_delete_enablebanking_connection_revokes_remote_session(client, db_conn):
+    connection_id = _connect_enablebanking(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.close_session.return_value = None
+        r = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r.status_code == 200
+    assert r.json()["remote_session_revoked"] is True
+    MockClient.return_value.close_session.assert_called_once_with("sess-1")
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert not any(c["id"] == connection_id for c in conns)
+
+
+def test_delete_enablebanking_connection_tolerates_revoke_failure(client, db_conn):
+    """A failed remote revoke must not block local deletion — the connection
+    is still removed, the failure is only surfaced in the response flag."""
+    connection_id = _connect_enablebanking(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.close_session.side_effect = RuntimeError("upstream 500")
+        r = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r.status_code == 200
+    assert r.json()["remote_session_revoked"] is False
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert not any(c["id"] == connection_id for c in conns)
+
+
+def _connect_enablebanking_multi_account(client, db_conn, owner="Paul", session_id="sess-shared", state="state-multi"):
+    """One PSD2 consent covering two accounts — the callback creates one
+    connection row per account, all sharing the same session_id."""
+    database.create_pending_auth(db_conn, state, owner, "TestBank")
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        MockClient.return_value.complete_authorization.return_value = {
+            "session_id": session_id,
+            "accounts": [
+                {"uid": "acc-uid-a", "iban": "AT111", "name": "Girokonto", "currency": "EUR"},
+                {"uid": "acc-uid-b", "iban": "AT222", "name": "Sparkonto", "currency": "EUR"},
+            ],
+            "consent_expires_at": "2026-09-01T00:00:00Z",
+        }
+        client.get(f"/api/banking/sync/callback?code=abc&state={state}", follow_redirects=False)
+    conns = client.get(f"/api/banking/sync/connections?owner={owner}").json()
+    return [c["id"] for c in conns]
+
+
+def test_delete_shared_session_connection_defers_revocation(client, db_conn):
+    """Deleting one of two connections that share an Enable Banking session
+    must NOT revoke it — the sibling still needs that access."""
+    id_a, id_b = _connect_enablebanking_multi_account(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        r = client.delete(f"/api/banking/sync/{id_a}")
+
+    assert r.status_code == 200
+    assert r.json()["remote_session_revoked"] == "deferred"
+    MockClient.return_value.close_session.assert_not_called()
+
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert not any(c["id"] == id_a for c in conns)
+    assert any(c["id"] == id_b for c in conns)
+
+
+def test_delete_last_of_shared_session_revokes(client, db_conn):
+    """Once only one connection on a shared session remains, deleting it
+    should actually revoke the session — same as a never-shared connection."""
+    id_a, id_b = _connect_enablebanking_multi_account(client, db_conn)
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        r1 = client.delete(f"/api/banking/sync/{id_a}")
+        assert r1.json()["remote_session_revoked"] == "deferred"
+
+        r2 = client.delete(f"/api/banking/sync/{id_b}")
+        assert r2.json()["remote_session_revoked"] is True
+        MockClient.return_value.close_session.assert_called_once_with("sess-shared")
+
+    conns = client.get("/api/banking/sync/connections?owner=Paul").json()
+    assert conns == []
+
+
+def test_delete_fints_connection_does_not_attempt_revoke(client):
+    with patch("routers.bank_sync.FinTSClient") as MockClient:
+        MockClient.return_value.is_configured.return_value = True
+        r = client.post("/api/banking/sync/connect-fints", json={
+            "owner": "Paul", "blz": "1", "login": "u", "account_iban": "DE1", "endpoint": "e",
+        })
+    connection_id = r.json()["connection_id"]
+
+    with patch("routers.bank_sync.EnableBankingClient") as MockEB:
+        r2 = client.delete(f"/api/banking/sync/{connection_id}")
+
+    assert r2.status_code == 200
+    assert r2.json()["remote_session_revoked"] is None
+    MockEB.return_value.close_session.assert_not_called()
+
+
 def test_run_sync_nonexistent_connection_404(client):
     r = client.post("/api/banking/sync/999999/run", json={})
     assert r.status_code == 404

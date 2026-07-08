@@ -85,7 +85,7 @@ Frontend dev server runs on `:5173` and proxies API calls to `:8001`.
 
 ```bash
 # Tests
-pytest tests/ -q          # 160 backend tests
+pytest tests/ -q          # 165 backend tests
 cd frontend && npm test   # 74 frontend tests
 ```
 
@@ -93,12 +93,12 @@ cd frontend && npm test   # 74 frontend tests
 
 ## Automated bank sync (optional)
 
-CSV import always works with no setup. Automated sync is opt-in and requires your own credentials — nothing is pre-configured or shared:
+CSV import always works with no setup. Automated sync is opt-in and requires your own credentials — nothing is pre-configured or shared. **Prefer FinTS over Enable Banking whenever your bank supports it** — the data flow is meaningfully different between the two:
 
-- **Enable Banking** (Tomorrow, most EU banks): sign up at the [Enable Banking Control Panel](https://enablebanking.com/), register an application, download its private key, and set `ENABLEBANKING_APP_ID`, `ENABLEBANKING_PRIVATE_KEY_PATH`, `ENABLEBANKING_REDIRECT_URL` (see `.env.example`). Free for accounts you link yourself.
-- **FinTS/HBCI** (DKB, Comdirect, most traditional German/Austrian banks): genuinely self-hosted, no third party involved. Requires a one-time product ID registration with Deutsche Kreditwirtschaft; set `FINTS_PRODUCT_ID`.
+- **FinTS/HBCI** (DKB, Comdirect, most traditional German/Austrian banks): connects directly to your bank's own server — no intermediary ever sees your transactions. Requires a one-time product ID registration with Deutsche Kreditwirtschaft; set `FINTS_PRODUCT_ID`.
+- **Enable Banking** (Tomorrow, most EU banks): sign up at the [Enable Banking Control Panel](https://enablebanking.com/), register an application, download its private key, and set `ENABLEBANKING_APP_ID`, `ENABLEBANKING_PRIVATE_KEY_PATH`, `ENABLEBANKING_REDIRECT_URL` (see `.env.example`). Free for accounts you link yourself, but every synced transaction transits Enable Banking's servers — it's a licensed intermediary by design, the only realistic option for app-only neobanks (Tomorrow) that don't expose their own FinTS interface. Your bank login credentials never reach Enable Banking or OwnFin (that stays within your bank's own consent page), but the transaction data itself does pass through their service. Removing a connection (Settings → Connected accounts → Remove) revokes that consent server-side, not just locally.
 
-Full setup walkthrough and design rationale: see `CLAUDE.md` → "Automated Bank Sync". Once configured, connect an account from **Settings → Connected accounts**.
+The app surfaces this trade-off in Settings before you connect an account, and shows each connection's provider + consent expiry afterward. Full setup walkthrough and design rationale: see `CLAUDE.md` → "Automated Bank Sync".
 
 ---
 

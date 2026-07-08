@@ -190,5 +190,35 @@ def remove_connection(connection_id: int, db: sqlite3.Connection = Depends(datab
     connection = database.get_bank_sync_connection(db, connection_id)
     if not connection:
         raise HTTPException(404, "Connection nicht gefunden")
+
+    revoked = None
+    if connection["provider"] == "enablebanking" and connection.get("session_id"):
+        sibling_count = db.execute(
+            "SELECT COUNT(*) FROM bank_sync_connections WHERE session_id=? AND id!=?",
+            (connection["session_id"], connection_id),
+        ).fetchone()[0]
+        if sibling_count > 0:
+            # One PSD2 consent can cover multiple accounts, each getting its
+            # own connection row but sharing session_id. Revoking here would
+            # kill the sibling connections' access too — defer until the last
+            # connection on this session is removed.
+            revoked = "deferred"
+            logger.info(
+                f"Connection {connection_id} shares its Enable Banking session with "
+                f"{sibling_count} other connection(s) — skipping remote revocation"
+            )
+        else:
+            client = EnableBankingClient()
+            if client.is_configured():
+                try:
+                    client.close_session(connection["session_id"])
+                    revoked = True
+                except Exception as e:
+                    revoked = False
+                    logger.warning(
+                        f"Could not revoke Enable Banking session for connection {connection_id}"
+                        f" (removing locally anyway): {e}"
+                    )
+
     database.delete_bank_sync_connection(db, connection_id)
-    return {"ok": True}
+    return {"ok": True, "remote_session_revoked": revoked}
